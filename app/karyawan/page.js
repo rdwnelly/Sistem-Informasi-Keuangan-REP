@@ -9,6 +9,7 @@ import {
   serverTimestamp,
 } from "firebase/firestore";
 import { db } from "@/lib/firebase";
+import { BentoGrid, Tile, TileHeader, StatTile, PageHeader, ActionChip, EmptyState, StatusBanner } from "@/components/ui/Bento";
 import {
   Users,
   Plus,
@@ -179,256 +180,117 @@ export default function KaryawanPage() {
   const karyawanAktif = karyawanList.filter((k) => k.statusAktif);
   const karyawanNonaktif = karyawanList.filter((k) => !k.statusAktif);
 
-  return (
-    <div className="max-w-5xl mx-auto pb-12 relative">
-      <div className="flex flex-col sm:flex-row justify-between items-start sm:items-end mb-8 gap-4">
-        <div>
-          <h1 className="text-2xl font-bold text-papua-primary">
-            Buku Induk Karyawan
-          </h1>
-          <p className="text-gray-500 mt-1">
-            Kelola data profil dan standar gaji pokok Yayasan REP.
-          </p>
-        </div>
+  const totalGajiPokok = karyawanAktif.reduce((a, k) => a + (Number(k.gajiPokok) || 0), 0);
+  const tanpaNomor = karyawanAktif.filter((k) => !k.noHp).length;
+  const inisial = (nama = "") =>
+    nama
+      .split(" ")
+      .filter(Boolean)
+      .slice(0, 2)
+      .map((x) => x[0])
+      .join("");
+
+  const kartuKaryawan = (karyawan, aktif) => (
+    <li key={karyawan.id} className="flex items-center gap-3 px-4 md:px-5 py-3">
+      <button
+        type="button"
+        onClick={() => openModalDetail(karyawan)}
+        className={`grid place-items-center w-11 h-11 rounded-2xl shrink-0 text-sm font-black ${aktif ? "bg-papua-accent text-papua-primary-dark" : "bg-papua-primary/10 text-papua-primary/50"}`}
+        aria-label={`Detail ${karyawan.nama}`}
+      >
+        {inisial(karyawan.nama)}
+      </button>
+      <button type="button" onClick={() => openModalDetail(karyawan)} className="flex-1 min-w-0 text-left">
+        <p className={`text-sm font-bold truncate ${aktif ? "" : "text-papua-primary/50"}`}>{karyawan.nama}</p>
+        <p className="text-xs text-papua-primary/55 truncate">
+          {karyawan.jabatan} · {formatRupiah(karyawan.gajiPokok)}
+        </p>
+        {aktif && !karyawan.noHp && <p className="text-[11px] font-semibold text-amber-600">Nomor WA belum diisi</p>}
+      </button>
+      <div className="flex gap-1.5 shrink-0">
+        {aktif && (
+          <button
+            onClick={() => openModalEdit(karyawan)}
+            className="grid place-items-center w-9 h-9 rounded-xl border border-papua-primary/10 text-papua-primary/60 hover:bg-papua-accent/15"
+            aria-label={`Edit ${karyawan.nama}`}
+          >
+            <Edit2 className="w-4 h-4" />
+          </button>
+        )}
         <button
-          onClick={openModalAdd}
-          className="flex items-center gap-2 bg-papua-primary hover:bg-papua-primary text-white px-4 py-2.5 rounded-lg text-sm font-bold transition-colors shadow-sm"
+          onClick={() => toggleStatus(karyawan.id, karyawan.statusAktif, karyawan.nama)}
+          className={`grid place-items-center w-9 h-9 rounded-xl border ${aktif ? "border-papua-primary/10 text-papua-primary/60 hover:text-papua-red hover:bg-papua-red/10" : "border-papua-green/30 text-papua-green hover:bg-papua-green/10"}`}
+          aria-label={aktif ? `Nonaktifkan ${karyawan.nama}` : `Aktifkan ${karyawan.nama}`}
         >
-          <Plus className="w-5 h-5" /> Tambah Karyawan
+          {aktif ? <UserX className="w-4 h-4" /> : <UserCheck className="w-4 h-4" />}
         </button>
       </div>
+    </li>
+  );
 
-      {status.message && (
-        <div
-          className={`p-4 rounded-lg mb-6 flex items-center gap-3 border ${status.type === "error" ? "bg-papua-red/10 border-papua-red/30 text-papua-red" : "bg-papua-green/10 border-papua-green/30 text-papua-green"}`}
-        >
-          <AlertCircle className="w-5 h-5" />
-          <span className="text-sm font-medium">{status.message}</span>
-        </div>
-      )}
+  return (
+    <div className="max-w-7xl mx-auto relative">
+      <PageHeader
+        title="Data Karyawan"
+        subtitle="Buku induk profil dan gaji pokok karyawan"
+        icon={UserCheck}
+        actions={
+          <ActionChip icon={Plus} variant="primary" onClick={openModalAdd}>
+            Tambah Karyawan
+          </ActionChip>
+        }
+      />
 
-      {/* TABEL DATA KARYAWAN AKTIF */}
-      <div className="bg-white rounded-xl border border-gray-100 shadow-sm overflow-hidden mb-8">
-        <div className="p-5 border-b border-gray-100 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 bg-gray-50">
-          <div className="flex items-center gap-3">
-            <UserCheck className="w-5 h-5 text-papua-green" />
-            <div>
-              <h2 className="text-lg font-bold text-papua-primary">
-                Daftar Karyawan Aktif
-              </h2>
-              <p className="text-xs text-gray-500 mt-0.5">
-                Karyawan yang saat ini aktif bekerja dan masuk dalam perhitungan gaji bulanan.
-              </p>
-            </div>
+      <StatusBanner status={status} />
+
+      <BentoGrid>
+        <StatTile label="Karyawan Aktif" value={`${karyawanAktif.length}`} hint="masuk rekap gaji" tone="primary" size="xs" icon={UserCheck} loading={loading} />
+        <StatTile label="Nonaktif" value={`${karyawanNonaktif.length}`} hint="tidak digaji" tone="soft" size="xs" icon={UserX} loading={loading} />
+        <StatTile label="Total Gaji Pokok" value={formatRupiah(totalGajiPokok)} hint="per bulan, karyawan aktif" tone="accent" size="md" loading={loading} />
+        <Tile size="side" tone={tanpaNomor ? "accentSoft" : "greenSoft"}>
+          <p className="text-[11px] font-bold uppercase tracking-wider opacity-75">Kesiapan Kirim Slip WA</p>
+          <p className="text-lg font-extrabold mt-2">
+            {loading ? "…" : tanpaNomor ? `${tanpaNomor} belum ada nomor WA` : "Semua nomor WA lengkap"}
+          </p>
+          <p className="text-xs opacity-70 mt-1">Nomor dipakai saat mengirim slip gaji ke WhatsApp.</p>
+        </Tile>
+
+        <Tile size="full" padded={false}>
+          <div className="p-4 md:p-5 pb-2">
+            <TileHeader icon={UserCheck} title="Karyawan Aktif" subtitle="Ketuk nama untuk melihat detail" className="mb-0" />
           </div>
-          <span className="px-3 py-1 bg-papua-green/10 text-papua-green border border-papua-green/30 rounded-full text-xs font-bold shrink-0">
-            {karyawanAktif.length} Karyawan Aktif
-          </span>
-        </div>
-
-        <div className="overflow-x-auto">
-          <table className="w-full text-left text-sm">
-            <thead className="bg-white text-gray-500 font-medium border-b border-gray-100">
-              <tr>
-                <th className="px-6 py-4 w-12 text-center">No</th>
-                <th className="px-6 py-4">Nama Lengkap</th>
-                <th className="px-6 py-4">Jabatan</th>
-                <th className="px-6 py-4 text-right">Gaji Pokok (Rp)</th>
-                <th className="px-6 py-4 text-center">Status</th>
-                <th className="px-6 py-4 text-center">Aksi</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-gray-50">
-              {loading ? (
-                <tr>
-                  <td colSpan="6" className="px-6 py-12 text-center">
-                    <RefreshCw className="w-6 h-6 text-papua-accent animate-spin mx-auto" />
-                  </td>
-                </tr>
-              ) : karyawanAktif.length === 0 ? (
-                <tr>
-                  <td
-                    colSpan="6"
-                    className="px-6 py-8 text-center text-gray-500"
-                  >
-                    Belum ada data karyawan aktif. Silakan klik Tambah Karyawan.
-                  </td>
-                </tr>
-              ) : (
-                karyawanAktif.map((karyawan, index) => (
-                  <tr
-                    key={karyawan.id}
-                    className="hover:bg-gray-50 transition-colors"
-                  >
-                    <td className="px-6 py-4 text-center text-gray-400 font-medium">
-                      {index + 1}
-                    </td>
-                    <td className="px-6 py-4 font-bold text-papua-primary">
-                      {karyawan.nama}
-                    </td>
-                    <td className="px-6 py-4 text-gray-600">
-                      {karyawan.jabatan}
-                    </td>
-                    <td className="px-6 py-4 text-right font-semibold text-gray-800">
-                      {formatRupiah(karyawan.gajiPokok)}
-                    </td>
-                    <td className="px-6 py-4 text-center">
-                      <span className="px-3 py-1 text-xs font-bold rounded-full border bg-papua-green/10 text-papua-green border-papua-green/30">
-                        AKTIF
-                      </span>
-                    </td>
-                    <td className="px-6 py-4 text-center flex items-center justify-center gap-2">
-                      <button
-                        onClick={() => openModalDetail(karyawan)}
-                        className="p-2 text-gray-400 hover:text-blue-500 bg-white border border-gray-200 hover:bg-blue-50 rounded-lg transition-colors"
-                        title="Detail Karyawan"
-                      >
-                        <Eye className="w-4 h-4" />
-                      </button>
-                      <button
-                        onClick={() => openModalEdit(karyawan)}
-                        className="p-2 text-gray-400 hover:text-papua-primary bg-white border border-gray-200 hover:bg-papua-accent/10 rounded-lg transition-colors"
-                        title="Edit Data"
-                      >
-                        <Edit2 className="w-4 h-4" />
-                      </button>
-                      <button
-                        onClick={() =>
-                          toggleStatus(
-                            karyawan.id,
-                            karyawan.statusAktif,
-                            karyawan.nama,
-                          )
-                        }
-                        className="p-2 text-gray-400 hover:text-papua-red hover:bg-papua-red/10 border border-gray-200 rounded-lg transition-colors"
-                        title="Nonaktifkan Karyawan"
-                      >
-                        <UserX className="w-4 h-4" />
-                      </button>
-                    </td>
-                  </tr>
-                ))
-              )}
-            </tbody>
-          </table>
-        </div>
-      </div>
-
-      {/* TABEL DATA KARYAWAN NONAKTIF */}
-      <div className="bg-white rounded-xl border border-gray-100 shadow-sm overflow-hidden">
-        <div className="p-5 border-b border-gray-100 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 bg-gray-50">
-          <div className="flex items-center gap-3">
-            <UserX className="w-5 h-5 text-gray-500" />
-            <div>
-              <h2 className="text-lg font-bold text-gray-700">
-                Daftar Karyawan Nonaktif
-              </h2>
-              <p className="text-xs text-gray-500 mt-0.5">
-                Karyawan yang telah dinonaktifkan (tidak masuk dalam rekapan gaji bulanan).
-              </p>
+          {loading ? (
+            <div className="flex justify-center p-10">
+              <RefreshCw className="w-6 h-6 text-papua-accent animate-spin" />
             </div>
-          </div>
-          <span className="px-3 py-1 bg-gray-100 text-gray-600 border border-gray-200 rounded-full text-xs font-bold shrink-0">
-            {karyawanNonaktif.length} Karyawan Nonaktif
-          </span>
-        </div>
+          ) : karyawanAktif.length === 0 ? (
+            <EmptyState icon={UserCheck} title="Belum ada karyawan aktif">Tekan &quot;Tambah Karyawan&quot; untuk mulai.</EmptyState>
+          ) : (
+            <ul className="divide-y divide-papua-primary/5 md:grid md:grid-cols-2 md:divide-y-0 md:gap-x-4">
+              {karyawanAktif.map((k) => kartuKaryawan(k, true))}
+            </ul>
+          )}
+        </Tile>
 
-        <div className="overflow-x-auto">
-          <table className="w-full text-left text-sm">
-            <thead className="bg-white text-gray-500 font-medium border-b border-gray-100">
-              <tr>
-                <th className="px-6 py-4 w-12 text-center">No</th>
-                <th className="px-6 py-4">Nama Lengkap</th>
-                <th className="px-6 py-4">Jabatan</th>
-                <th className="px-6 py-4 text-right">Gaji Pokok (Rp)</th>
-                <th className="px-6 py-4 text-center">Status</th>
-                <th className="px-6 py-4 text-center">Aksi</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-gray-50">
-              {loading ? (
-                <tr>
-                  <td colSpan="6" className="px-6 py-12 text-center">
-                    <RefreshCw className="w-6 h-6 text-papua-accent animate-spin mx-auto" />
-                  </td>
-                </tr>
-              ) : karyawanNonaktif.length === 0 ? (
-                <tr>
-                  <td
-                    colSpan="6"
-                    className="px-6 py-8 text-center text-gray-400 italic"
-                  >
-                    Tidak ada data karyawan nonaktif.
-                  </td>
-                </tr>
-              ) : (
-                karyawanNonaktif.map((karyawan, index) => (
-                  <tr
-                    key={karyawan.id}
-                    className="hover:bg-gray-50/80 bg-gray-50/40 text-gray-500 transition-colors"
-                  >
-                    <td className="px-6 py-4 text-center text-gray-400 font-medium">
-                      {index + 1}
-                    </td>
-                    <td className="px-6 py-4 font-bold text-gray-700">
-                      {karyawan.nama}
-                    </td>
-                    <td className="px-6 py-4 text-gray-500">
-                      {karyawan.jabatan}
-                    </td>
-                    <td className="px-6 py-4 text-right font-medium text-gray-600">
-                      {formatRupiah(karyawan.gajiPokok)}
-                    </td>
-                    <td className="px-6 py-4 text-center">
-                      <span className="px-3 py-1 text-xs font-bold rounded-full border bg-papua-red/10 text-papua-red border-papua-red/30">
-                        NONAKTIF
-                      </span>
-                    </td>
-                    <td className="px-6 py-4 text-center flex items-center justify-center gap-2">
-                      <button
-                        onClick={() => openModalDetail(karyawan)}
-                        className="p-2 text-gray-400 hover:text-blue-500 bg-white border border-gray-200 hover:bg-blue-50 rounded-lg transition-colors"
-                        title="Detail Karyawan"
-                      >
-                        <Eye className="w-4 h-4" />
-                      </button>
-                      <button
-                        onClick={() => openModalEdit(karyawan)}
-                        className="p-2 text-gray-400 hover:text-papua-primary bg-white border border-gray-200 hover:bg-papua-accent/10 rounded-lg transition-colors"
-                        title="Edit Data"
-                      >
-                        <Edit2 className="w-4 h-4" />
-                      </button>
-                      <button
-                        onClick={() =>
-                          toggleStatus(
-                            karyawan.id,
-                            karyawan.statusAktif,
-                            karyawan.nama,
-                          )
-                        }
-                        className="p-2 text-gray-400 hover:text-papua-green hover:bg-papua-green/10 border border-gray-200 rounded-lg transition-colors"
-                        title="Aktifkan Kembali Karyawan"
-                      >
-                        <UserCheck className="w-4 h-4 text-emerald-600" />
-                      </button>
-                    </td>
-                  </tr>
-                ))
-              )}
-            </tbody>
-          </table>
-        </div>
-      </div>
+        {karyawanNonaktif.length > 0 && (
+          <Tile size="full" padded={false} tone="soft">
+            <div className="p-4 md:p-5 pb-2">
+              <TileHeader icon={UserX} title="Karyawan Nonaktif" subtitle="Tidak masuk rekapan gaji bulanan" className="mb-0" />
+            </div>
+            <ul className="divide-y divide-papua-primary/5 md:grid md:grid-cols-2 md:divide-y-0 md:gap-x-4">
+              {karyawanNonaktif.map((k) => kartuKaryawan(k, false))}
+            </ul>
+          </Tile>
+        )}
+      </BentoGrid>
 
-      {/* MODAL FORM TAMBAH/EDIT */}
       {isModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 sm:p-0">
+        <div className="fixed inset-0 z-[80] flex items-end sm:items-center justify-center p-0 sm:p-4">
           <div
             className="fixed inset-0 bg-black/60 backdrop-blur-sm transition-opacity"
             onClick={() => setIsModalOpen(false)}
           />
-          <div className="relative bg-white rounded-2xl w-full max-w-xl shadow-2xl z-10 overflow-hidden flex flex-col max-h-[90vh]">
+          <div className="relative bg-white rounded-t-3xl sm:rounded-2xl w-full pb-[env(safe-area-inset-bottom)] sm:pb-0 max-w-xl shadow-2xl z-10 overflow-hidden flex flex-col max-h-[90vh]">
             <div className="bg-gradient-to-r from-papua-primary to-gray-900 px-6 py-4 flex justify-between items-center shrink-0">
               <div className="flex items-center gap-3">
                 <div className="p-2 bg-white/20 rounded-lg shadow-inner">
@@ -596,8 +458,8 @@ export default function KaryawanPage() {
 
       {/* MODAL DETAIL KARYAWAN */}
       {isModalDetailOpen && selectedKaryawan && (
-        <div className="fixed inset-0 bg-black/50 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-          <div className="bg-white rounded-xl shadow-xl w-full max-w-md overflow-hidden">
+        <div className="fixed inset-0 bg-black/50 backdrop-blur-sm z-[80] flex items-end sm:items-center justify-center p-0 sm:p-4">
+          <div className="bg-white rounded-t-3xl sm:rounded-xl shadow-xl w-full max-w-md overflow-hidden max-h-[92vh] overflow-y-auto pb-[env(safe-area-inset-bottom)] sm:pb-0">
             <div className="flex justify-between items-center p-5 border-b border-gray-100 bg-gray-50">
               <h2 className="text-lg font-bold text-papua-primary">Detail Karyawan</h2>
               <button

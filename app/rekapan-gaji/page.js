@@ -9,10 +9,15 @@ import {
   addDoc,
   updateDoc,
   deleteDoc,
+  deleteField,
   query,
   where,
 } from "firebase/firestore";
 import { db } from "@/lib/firebase";
+import { tambahJurnalDoubleEntry, hapusJurnalDoubleEntry } from "@/lib/firestore";
+import { tanggalHariIni, getDaftarTahun } from "@/lib/akuntansi";
+import { susunPesanSlipWA, nomorSlip, tanggalSlip, INFO_YAYASAN } from "@/lib/slipGaji";
+import { BentoGrid, Tile, StatTile, PageHeader, ActionChip, selectKelas } from "@/components/ui/Bento";
 import {
   Calculator,
   Printer,
@@ -31,7 +36,13 @@ import {
   PlusCircle,
   Trash2,
   Pencil,
-  Sliders
+  Sliders,
+  BookCheck,
+  Undo2,
+  AlertTriangle,
+  CheckCheck,
+  Smartphone,
+  ExternalLink,
 } from "lucide-react";
 import html2canvas from "html2canvas-pro";
 import { jsPDF } from "jspdf";
@@ -41,6 +52,15 @@ export default function RekapanGajiPage() {
   const [loading, setLoading] = useState(true);
   const [status, setStatus] = useState({ type: "", message: "" });
   const [isSendingWa, setIsSendingWa] = useState(false);
+  // Kirim slip via WhatsApp tanpa bot: { data, nomor, pesan, file, fileName, urlChat, urlPdf, menyiapkan }
+  const [kirimSlip, setKirimSlip] = useState(null);
+  const [isAntreanOpen, setIsAntreanOpen] = useState(false);
+
+  // Posting gaji ke Jurnal Umum
+  const [isPostingModalOpen, setIsPostingModalOpen] = useState(false);
+  const [tanggalPosting, setTanggalPosting] = useState(tanggalHariIni());
+  const [isPosting, setIsPosting] = useState(false);
+  const [panjarBelumTerjurnal, setPanjarBelumTerjurnal] = useState({ jumlah: 0, total: 0 });
 
   const dateNow = new Date();
   const [bulan, setBulan] = useState(dateNow.getMonth() + 1);
@@ -174,6 +194,7 @@ export default function RekapanGajiPage() {
       const qPanjar = query(collection(db, "panjar"));
       const snapPanjar = await getDocs(qPanjar);
       const rekapPanjar = {};
+      const belumTerjurnal = { jumlah: 0, total: 0 };
       const catatanPanjarObj = {};
 
       snapPanjar.forEach((doc) => {
@@ -181,6 +202,10 @@ export default function RekapanGajiPage() {
         const pDate = new Date(p.tanggal);
         if (pDate.getMonth() + 1 === bulan && pDate.getFullYear() === tahun) {
           rekapPanjar[p.karyawanId] = (rekapPanjar[p.karyawanId] || 0) + p.nominal;
+          if (!p.jurnalId) {
+            belumTerjurnal.jumlah += 1;
+            belumTerjurnal.total += Number(p.nominal) || 0;
+          }
 
           const tglStr = pDate.toLocaleDateString("id-ID", { day: '2-digit', month: '2-digit' });
           const noteText = `Panjar ${tglStr}: Rp${new Intl.NumberFormat("id-ID").format(p.nominal)}`;
@@ -260,6 +285,7 @@ export default function RekapanGajiPage() {
         a.namaKaryawan.localeCompare(b.namaKaryawan),
       );
       setDataRekapan(hasilGabungan);
+      setPanjarBelumTerjurnal(belumTerjurnal);
     } catch (error) {
       console.error("Error fetching data:", error);
       setStatus({
@@ -495,6 +521,15 @@ export default function RekapanGajiPage() {
 
   const handleSimpanRekapan = async (e) => {
     e.preventDefault();
+    if (activeKaryawan?.jurnalGajiId) {
+      setStatus({
+        type: "error",
+        message: "Gaji ini sudah diposting ke Jurnal Umum. Batalkan posting terlebih dahulu sebelum mengubah kalkulasi.",
+      });
+      setIsModalOpen(false);
+      setTimeout(() => setStatus({ type: "", message: "" }), 5000);
+      return;
+    }
     setStatus({ type: "info", message: "Menyimpan rekapan ke database..." });
 
     try {
@@ -520,6 +555,60 @@ export default function RekapanGajiPage() {
     setTimeout(() => setStatus({ type: "", message: "" }), 3000);
   };
 
+  // ======================= POSTING GAJI KE JURNAL =======================
+  const kandidatPosting = dataRekapan.filter(
+    (d) => d.isSaved && !d.jurnalGajiId && hitungNetGaji(d) > 0,
+  );
+  const jumlahBelumDisimpan = dataRekapan.filter((d) => !d.isSaved).length;
+  const totalKandidatPosting = kandidatPosting.reduce((s, d) => s + hitungNetGaji(d), 0);
+
+  const handlePostingGaji = async () => {
+    if (kandidatPosting.length === 0) return;
+    setIsPosting(true);
+    const periodeStr = `${namaBulan[bulan - 1]} ${tahun}`;
+    const gagal = [];
+    for (const d of kandidatPosting) {
+      const nominal = hitungNetGaji(d);
+      const res = await tambahJurnalDoubleEntry(
+        tanggalPosting,
+        `Pembayaran gaji ${periodeStr} - ${d.namaKaryawan}`,
+        "biaya_gaji_karyawan",
+        "kas",
+        nominal,
+        {
+          sumber: "gaji",
+          sumberRef: { koleksi: "gaji_bulanan", id: `${tahun}_${bulan}_${d.idKaryawan}`, field: "jurnalGajiId" },
+          sumberUpdate: { netGajiDiposting: nominal, tanggalPosting },
+        },
+      );
+      if (!res.success) gagal.push(`${d.namaKaryawan}: ${res.message}`);
+    }
+    setIsPosting(false);
+    setIsPostingModalOpen(false);
+    setStatus(
+      gagal.length
+        ? { type: "error", message: `Sebagian gagal diposting. ${gagal.join(" | ")}` }
+        : { type: "success", message: `${kandidatPosting.length} gaji berhasil diposting ke Jurnal Umum (Biaya Gaji Karyawan / KAS).` },
+    );
+    fetchData();
+    setTimeout(() => setStatus({ type: "", message: "" }), 6000);
+  };
+
+  const handleBatalPosting = async (d) => {
+    if (!window.confirm(`Batalkan posting gaji ${d.namaKaryawan}? Jurnal pembayaran gaji akan dihapus dan saldo KAS dikembalikan.`)) return;
+    const res = await hapusJurnalDoubleEntry(d.jurnalGajiId);
+    if (!res.success && res.message.includes("tidak ditemukan")) {
+      // Jurnal sudah terhapus di tempat lain: cukup lepas tautannya
+      await updateDoc(doc(db, "gaji_bulanan", `${tahun}_${bulan}_${d.idKaryawan}`), { jurnalGajiId: deleteField() });
+    } else if (!res.success) {
+      setStatus({ type: "error", message: res.message });
+      return;
+    }
+    setStatus({ type: "success", message: `Posting gaji ${d.namaKaryawan} dibatalkan. Kalkulasi bisa diubah kembali.` });
+    fetchData();
+    setTimeout(() => setStatus({ type: "", message: "" }), 4000);
+  };
+
   const handleCetakSlip = (data) => {
     setDataCetakList([data]);
     setTimeout(() => window.print(), 500);
@@ -530,163 +619,184 @@ export default function RekapanGajiPage() {
     setIsPreviewModalOpen(true);
   };
 
-  const handleKirimWA = async (data) => {
-    const defaultNoHp = data.noHp || "";
-    const inputNoHp = window.prompt(
-      `Masukkan Nomor WA untuk ${data.namaKaryawan} (Contoh: 08123... / 628123...):`,
-      defaultNoHp
-    );
-    if (inputNoHp === null) return; // User cancel
+  // ======================= KIRIM SLIP VIA WHATSAPP (TANPA BOT) =======================
+  // Memakai fitur bawaan perangkat:
+  //  1. Bagikan PDF  -> menu "Bagikan" HP/laptop (Web Share API), pilih WhatsApp, PDF langsung terlampir
+  //  2. Kirim teks   -> wa.me membuka chat karyawan dengan rincian slip lengkap, tinggal tekan Kirim
+  const normalisasiNomorWA = (raw) => {
+    let p = String(raw || "").replace(/\D/g, "");
+    if (p.startsWith("0")) p = "62" + p.slice(1);
+    else if (p.startsWith("8")) p = "62" + p;
+    return /^62\d{8,13}$/.test(p) ? p : null;
+  };
 
-    const trimmedNoHp = inputNoHp.trim();
-    if (!trimmedNoHp) {
-      alert("Nomor WhatsApp tidak boleh kosong!");
-      return;
-    }
+  const periodeTeks = (data) => `${namaBulan[(data.periodeBulan || bulan) - 1]} ${data.periodeTahun || tahun}`;
 
-    let cleanPhone = trimmedNoHp.replace(/\D/g, "");
-    if (cleanPhone.startsWith("0")) {
-      cleanPhone = "62" + cleanPhone.slice(1);
-    } else if (cleanPhone.startsWith("8")) {
-      cleanPhone = "62" + cleanPhone;
-    }
+  // Nomor urut karyawan di rekapan (dipakai untuk No. Slip di PDF & WhatsApp)
+  const urutanSlip = (data) => dataRekapan.findIndex((k) => k.idKaryawan === data.idKaryawan) + 1;
 
-    setIsSendingWa(true);
-    setStatus({ type: "info", message: "Memproses dokumen PDF slip gaji & mengirim ke WhatsApp..." });
+  // Pesan WhatsApp disusun dengan struktur yang sama persis dengan PDF slip (lib/slipGaji.js)
+  const susunPesanWA = (data, { lampiranPdf = true } = {}) => {
+    const { incomeList, deductionList, totalPenghasilan, totalPotongan, netGajiCetak } = getSlipLists(data);
+    return susunPesanSlipWA({
+      namaKaryawan: data.namaKaryawan,
+      jabatan: data.jabatan,
+      rekeningBank: data.rekeningBank,
+      hariHadir: data.hariHadir,
+      catatan: data.catatan,
+      bulan: data.periodeBulan || bulan,
+      tahun: data.periodeTahun || tahun,
+      urutan: urutanSlip(data),
+      tanggalKalkulasi: data.tanggalKalkulasi,
+      incomeList,
+      deductionList,
+      totalPenghasilan,
+      totalPotongan,
+      netGaji: netGajiCetak,
+      terbilangTeks: terbilang(netGajiCetak),
+      lampiranPdf,
+    });
+  };
 
+  // Render slip ke PDF A4 (794 x 1123 px)
+  const buatPdfSlip = async (data) => {
+    setDataCetakList([data]);
+    await new Promise((resolve) => setTimeout(resolve, 600));
+    const slipElement = document.querySelector(".slip-container");
+    if (!slipElement) throw new Error("Elemen slip gaji tidak ditemukan");
+
+    const cetakArea = slipElement.parentElement;
+    const originalClasses = cetakArea.className;
+    cetakArea.className = "print:block font-sans text-black bg-white w-[794px] min-h-[1123px] p-6 fixed top-0 left-[-9999px] z-[-1]";
+    let canvas;
     try {
-      const namaBulanArr = [
-        "Januari", "Februari", "Maret", "April", "Mei", "Juni",
-        "Juli", "Agustus", "September", "Oktober", "November", "Desember"
-      ];
-      const periodeStr = `${namaBulanArr[(data.periodeBulan || bulan) - 1]} ${data.periodeTahun || tahun}`;
-      const { incomeList, deductionList, totalPenghasilan, totalPotongan, netGajiCetak } = getSlipLists(data);
-      const fmt = (val) => new Intl.NumberFormat("id-ID").format(val);
-
-      let msg = `*SLIP GAJI KARYAWAN*\n`;
-      msg += `*RUMAH ETNIK PAPUA*\n`;
-      msg += `------------------------------------------\n`;
-      msg += `👤 *Nama:* ${data.namaKaryawan}\n`;
-      msg += `💼 *Jabatan:* ${data.jabatan || "KARYAWAN"}\n`;
-      msg += `💳 *Rekening:* ${data.rekeningBank || "-"}\n`;
-      msg += `📅 *Periode:* ${periodeStr}\n`;
-      msg += `⏱️ *Hari Hadir:* ${data.hariHadir} Hari\n`;
-      msg += `------------------------------------------\n\n`;
-
-      msg += `📌 *RINCIAN PENGHASILAN:*\n`;
-      incomeList.forEach((item) => {
-        if (item.value > 0) {
-          msg += `• ${item.label}: Rp ${fmt(item.value)}\n`;
-        }
-      });
-      msg += `*Total Penghasilan:* Rp ${fmt(totalPenghasilan)}\n\n`;
-
-      if (totalPotongan > 0) {
-        msg += `🔻 *RINCIAN POTONGAN:*\n`;
-        deductionList.forEach((item) => {
-          if (item.value > 0) {
-            msg += `• ${item.label}: Rp ${fmt(item.value)}\n`;
-          }
-        });
-        msg += `*Total Potongan:* Rp ${fmt(totalPotongan)}\n\n`;
-      }
-
-      msg += `------------------------------------------\n`;
-      msg += `💰 *GAJI BERSIH (NET GAJI):* *Rp ${fmt(netGajiCetak)}*\n`;
-      msg += `Terbilang: _(${terbilang(netGajiCetak)} Rupiah)_\n`;
-      msg += `------------------------------------------\n`;
-
-      if (data.catatan) {
-        msg += `\n📝 *Catatan:* ${data.catatan}\n`;
-      }
-
-      msg += `\n*Terima kasih atas dedikasi dan kerja keras Anda!*`;
-
-      // 1. Render slip gaji ke PDF (dimensi presisi A4 794px x 1123px) & dapatkan base64 string
-      setDataCetakList([data]);
-      await new Promise((resolve) => setTimeout(resolve, 600));
-
-      const slipElement = document.querySelector('.slip-container');
-      if (!slipElement) throw new Error('Elemen slip gaji tidak ditemukan');
-
-      const cetakArea = slipElement.parentElement;
-      const originalClasses = cetakArea.className;
-      cetakArea.className = "print:block font-sans text-black bg-white w-[794px] min-h-[1123px] p-6 fixed top-0 left-[-9999px] z-[-1]";
-
-      const canvas = await html2canvas(slipElement, { scale: 2, useCORS: true });
+      canvas = await html2canvas(slipElement, { scale: 2, useCORS: true });
+    } finally {
       cetakArea.className = originalClasses;
       setDataCetakList([]);
+    }
 
-      const imgData = canvas.toDataURL('image/jpeg', 1.0);
-      const pdf = new jsPDF('p', 'mm', 'a4');
-      const pdfWidth = pdf.internal.pageSize.getWidth(); // 210
-      const pdfPageHeight = pdf.internal.pageSize.getHeight(); // 297
-      let pdfHeight = (canvas.height * pdfWidth) / canvas.width;
-      if (pdfHeight > pdfPageHeight) pdfHeight = pdfPageHeight;
+    const imgData = canvas.toDataURL("image/jpeg", 0.85);
+    const pdf = new jsPDF("p", "mm", "a4");
+    const pdfWidth = pdf.internal.pageSize.getWidth();
+    const pdfPageHeight = pdf.internal.pageSize.getHeight();
+    let pdfHeight = (canvas.height * pdfWidth) / canvas.width;
+    if (pdfHeight > pdfPageHeight) pdfHeight = pdfPageHeight;
+    pdf.addImage(imgData, "JPEG", 0, 0, pdfWidth, pdfHeight);
 
-      const fileName = `Slip_Gaji_${data.namaKaryawan.replace(/\s+/g, '_')}_${namaBulanArr[(data.periodeBulan || bulan) - 1]}_${data.periodeTahun || tahun}.pdf`;
-      pdf.addImage(imgData, 'JPEG', 0, 0, pdfWidth, pdfHeight);
+    const fileName = `Slip_Gaji_${data.namaKaryawan.replace(/\s+/g, "_")}_${periodeTeks(data).replace(" ", "_")}.pdf`;
+    const file = new File([pdf.output("blob")], fileName, { type: "application/pdf" });
+    return { file, fileName };
+  };
 
-      const pdfBase64Data = pdf.output('datauristring');
-      const base64String = pdfBase64Data.split(',')[1];
+  const tandaiTerkirim = async (data, nomor, cara) => {
+    const slipTerkirim = { waktu: new Date().toISOString(), nomor, cara };
+    try {
+      await updateDoc(doc(db, "gaji_bulanan", `${tahun}_${bulan}_${data.idKaryawan}`), { slipTerkirim });
+    } catch (err) {
+      console.warn("Gagal menandai slip terkirim:", err);
+    }
+    setDataRekapan((prev) => prev.map((d) => (d.idKaryawan === data.idKaryawan ? { ...d, slipTerkirim } : d)));
+  };
 
-      // 2. Kirim dokumen PDF langsung melalui WhatsApp terhubung dengan retry otomatis
-      let resData = null;
-      let botResponse = null;
+  // Pastikan karyawan punya nomor WA valid; bila belum, minta sekali lalu simpan ke Buku Induk
+  const pastikanNomor = async (data) => {
+    const tersimpan = normalisasiNomorWA(data.noHp);
+    if (tersimpan) return tersimpan;
+    const input = window.prompt(
+      `Nomor WhatsApp ${data.namaKaryawan} belum tersimpan atau tidak valid.\nMasukkan nomor (contoh: 081234567890). Nomor akan disimpan ke Data Karyawan.`,
+      data.noHp || "",
+    );
+    if (input === null) return null;
+    const nomor = normalisasiNomorWA(input);
+    if (!nomor) {
+      alert("Nomor WhatsApp tidak valid. Gunakan format 08xxxxxxxxxx atau 628xxxxxxxxxx.");
+      return null;
+    }
+    try {
+      await updateDoc(doc(db, "karyawan", data.idKaryawan), { noHp: input.trim() });
+      setDataRekapan((prev) => prev.map((d) => (d.idKaryawan === data.idKaryawan ? { ...d, noHp: input.trim() } : d)));
+    } catch (err) {
+      console.warn("Gagal menyimpan nomor ke data karyawan:", err);
+    }
+    return nomor;
+  };
 
-      for (let attempt = 1; attempt <= 2; attempt++) {
-        try {
-          botResponse = await fetch('/api/kirim-slip', {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/json'
-            },
-            body: JSON.stringify({
-              nomor: cleanPhone,
-              pesan: msg,
-              fileName: fileName,
-              pdfBase64: base64String
-            })
-          });
-          resData = await botResponse.json();
-          if (botResponse.ok && (resData.status === 'sukses' || resData.success)) {
-            break;
-          }
-          if (attempt < 2) await new Promise((r) => setTimeout(r, 1500));
-        } catch (err) {
-          if (attempt === 2) throw err;
-          await new Promise((r) => setTimeout(r, 1500));
-        }
-      }
+  const tutupKirimSlip = () => {
+    setKirimSlip((prev) => {
+      if (prev?.urlPdf) URL.revokeObjectURL(prev.urlPdf);
+      return null;
+    });
+  };
 
-      if (botResponse && botResponse.ok && (resData?.status === 'sukses' || resData?.success)) {
-        setStatus({
-          type: "success",
-          message: `Dokumen PDF Slip Gaji (${fileName}) berhasil dikirim ke WhatsApp ${data.namaKaryawan}!`,
-        });
-      } else {
-        let rawError = resData?.error || 'Gagal mengirim pesan dari WhatsApp Bot';
-        if (typeof rawError === 'string' && (rawError.includes('detached Frame') || rawError.includes('detached') || rawError.includes('Target closed'))) {
-          rawError = 'Session WhatsApp Bot terputus (detached frame). Silakan restart service WhatsApp Bot di server (localhost:3001).';
-        }
-        setStatus({
-          type: "error",
-          message: `Gagal memproses pengiriman WA: ${rawError}`,
-        });
-        setDataCetakList([]);
-      }
+  // Tombol WA: siapkan PDF + pesan, lalu tampilkan pilihan kirim (satu klik)
+  const handleKirimWA = async (data) => {
+    if (!data.isSaved || isSendingWa) return;
+    const nomor = await pastikanNomor(data);
+    if (!nomor) return;
+
+    setIsSendingWa(true);
+    setKirimSlip({ data, nomor, menyiapkan: true });
+    try {
+      const pesan = susunPesanWA(data, { lampiranPdf: true });
+      const pesanChat = susunPesanWA(data, { lampiranPdf: false });
+      const { file, fileName } = await buatPdfSlip(data);
+      setKirimSlip({
+        data,
+        nomor,
+        pesan,
+        file,
+        fileName,
+        pesanChat,
+        urlChat: `https://wa.me/${nomor}?text=${encodeURIComponent(pesanChat)}`,
+        urlPdf: URL.createObjectURL(file),
+        bisaBagikan: typeof navigator !== "undefined" && !!navigator.canShare && navigator.canShare({ files: [file] }),
+        menyiapkan: false,
+      });
     } catch (error) {
-      console.error("Error sending WA:", error);
-      let errMsg = error.message || 'Terjadi kesalahan saat pengiriman WhatsApp';
-      if (typeof errMsg === 'string' && (errMsg.includes('detached Frame') || errMsg.includes('detached') || errMsg.includes('Target closed'))) {
-        errMsg = 'Session WhatsApp Bot terputus (detached frame). Silakan restart service WhatsApp Bot di server (localhost:3001).';
-      }
-      setStatus({ type: "error", message: `Gagal memproses pengiriman WA: ${errMsg}` });
-      setDataCetakList([]);
+      console.error("Gagal menyiapkan slip:", error);
+      setKirimSlip(null);
+      setStatus({ type: "error", message: `Gagal menyiapkan slip ${data.namaKaryawan}: ${error.message}` });
     } finally {
       setIsSendingWa(false);
-      setTimeout(() => setStatus({ type: "", message: "" }), 6000);
     }
+  };
+
+  // Cara 1: Bagikan file PDF lewat menu Bagikan perangkat (WhatsApp, PDF langsung terlampir)
+  const bagikanPdfSlip = async () => {
+    const k = kirimSlip;
+    if (!k?.file) return;
+    try {
+      await navigator.share({ files: [k.file], title: `Slip Gaji ${k.data.namaKaryawan}`, text: k.pesan });
+      await tandaiTerkirim(k.data, k.nomor, "bagikan-pdf");
+      setStatus({ type: "success", message: `Slip ${k.data.namaKaryawan} sudah dibagikan.` });
+      tutupKirimSlip();
+    } catch (err) {
+      if (err.name !== "AbortError") {
+        setStatus({ type: "error", message: `Perangkat menolak membagikan PDF (${err.message}). Gunakan "Buka Chat WhatsApp".` });
+      }
+    }
+  };
+
+  // Cara 2: Buka chat WhatsApp karyawan dengan rincian slip lengkap (teks)
+  const bukaChatSlip = async () => {
+    const k = kirimSlip;
+    if (!k) return;
+    await tandaiTerkirim(k.data, k.nomor, "chat-wa");
+    setStatus({ type: "success", message: `Chat WhatsApp ${k.data.namaKaryawan} dibuka. Tekan Kirim di WhatsApp.` });
+    tutupKirimSlip();
+  };
+
+  // Antrean kirim semua: karyawan berikutnya yang belum dikirim
+  const antreanKirim = dataRekapan.filter((d) => d.isSaved);
+  const berikutnyaDikirim = antreanKirim.find((d) => !d.slipTerkirim);
+
+  const handleKirimSemuaWA = () => {
+    if (antreanKirim.length === 0) {
+      alert("Belum ada rekapan gaji yang disimpan untuk periode ini.");
+      return;
+    }
+    setIsAntreanOpen(true);
   };
 
   const handleCetakSemua = () => {
@@ -721,100 +831,211 @@ export default function RekapanGajiPage() {
   const totalNetGajiKeseluruhan = dataRekapan.reduce((acc, curr) => acc + hitungNetGaji(curr), 0);
 
   return (
-    <div className={`w-full px-4 sm:px-6 lg:px-8 mx-auto pb-12 ${isCetakTabel ? "print:m-0 print:p-0" : "print:mx-0 print:px-0 print:pb-0"}`}>
+    <div className={`w-full max-w-7xl mx-auto ${isCetakTabel ? "print:m-0 print:p-0" : "print:mx-0 print:px-0 print:pb-0"}`}>
       {/* ================================================================= */}
       {/* ================== BAGIAN UI WEB (TIDAK TERCETAK) ================== */}
       <div className="print:hidden">
-        <div className="flex flex-col sm:flex-row justify-between items-start sm:items-end mb-8 gap-4">
-          <div>
-            <h1 className="text-2xl font-bold text-papua-primary">
-              Rekapan & Slip Gaji
-            </h1>
-            <p className="text-gray-500 mt-1">
-              Kalkulator akhir bulan dan penerbitan slip gaji PDF.
-            </p>
-          </div>
-          <div className="flex flex-wrap items-center gap-2.5">
-            <button
-              onClick={() => setIsManageItemModalOpen(true)}
-              className="flex items-center gap-2 bg-emerald-600 hover:bg-emerald-700 text-white px-4 py-2.5 rounded-lg text-sm font-bold transition-all shadow-md hover:shadow-lg active:scale-95 cursor-pointer"
-            >
-              <PlusCircle className="w-4 h-4" /> Kelola Item Gaji
-            </button>
-            <button
-              onClick={() => {
-                setIsCetakTabel(true);
-                setDataCetakList([]);
-                setTimeout(() => {
-                  window.print();
-                  setTimeout(() => setIsCetakTabel(false), 500);
-                }, 500);
-              }}
-              className="flex items-center gap-2 bg-papua-primary hover:bg-gray-800 text-white px-5 py-2.5 rounded-lg text-sm font-bold transition-colors shadow-sm"
-            >
-              <Printer className="w-4 h-4" /> Cetak Tabel Rekapan
-            </button>
-            <button
-              onClick={handleCetakSemua}
-              className="flex items-center gap-2 bg-gray-800 hover:bg-gray-900 text-white px-5 py-2.5 rounded-lg text-sm font-bold transition-colors shadow-sm"
-            >
-              <Printer className="w-4 h-4" /> Cetak Semua Slip
-            </button>
-          </div>
-        </div>
-
-        <div className="bg-white p-5 rounded-xl border border-gray-100 shadow-sm mb-6 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
-          <div className="flex items-center gap-2 text-gray-700 font-medium">
-            <Calculator className="w-5 h-5 text-papua-primary" />
-            <span>Kalkulasi Periode:</span>
-          </div>
-          <div className="flex flex-wrap items-center gap-3">
-            <select
-              value={bulan}
-              onChange={(e) => setBulan(Number(e.target.value))}
-              className="border border-gray-300 rounded-lg px-3 py-2 text-sm bg-gray-50 font-bold outline-none cursor-pointer"
-            >
-              {namaBulan.map((nama, idx) => (
-                <option key={idx} value={idx + 1}>
-                  {nama}
-                </option>
-              ))}
-            </select>
-            <select
-              value={tahun}
-              onChange={(e) => setTahun(Number(e.target.value))}
-              className="border border-gray-300 rounded-lg px-3 py-2 text-sm bg-gray-50 font-bold outline-none cursor-pointer"
-            >
-              {[2024, 2025, 2026, 2027].map((thn) => (
-                <option key={thn} value={thn}>
-                  {thn}
-                </option>
-              ))}
-            </select>
-            <button
-              type="button"
-              onClick={() => setIsManageItemModalOpen(true)}
-              className="flex items-center gap-1.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-300 px-3.5 py-2 rounded-lg text-xs font-bold transition-all shadow-sm cursor-pointer"
-              title="Kelola Item Gaji Bawaan & Custom"
-            >
-              <PlusCircle className="w-3.5 h-3.5" /> Kelola Item Gaji
-            </button>
-          </div>
-        </div>
+        <PageHeader
+          title="Rekapan & Slip Gaji"
+          subtitle={`Kalkulasi gaji ${namaBulan[bulan - 1]} ${tahun} dan penerbitan slip`}
+          icon={Calculator}
+          actions={
+            <>
+              <select value={bulan} onChange={(e) => setBulan(Number(e.target.value))} className={`${selectKelas} shrink-0`} aria-label="Bulan">
+                {namaBulan.map((nama, idx) => (
+                  <option key={idx} value={idx + 1}>{nama}</option>
+                ))}
+              </select>
+              <select value={tahun} onChange={(e) => setTahun(Number(e.target.value))} className={`${selectKelas} shrink-0`} aria-label="Tahun">
+                {getDaftarTahun(tahun).map((thn) => (
+                  <option key={thn} value={thn}>{thn}</option>
+                ))}
+              </select>
+              <ActionChip icon={Send} variant="green" onClick={handleKirimSemuaWA} disabled={isSendingWa || loading}>
+                Kirim Slip WA{antreanKirim.length > 0 ? ` ${antreanKirim.filter((d) => d.slipTerkirim).length}/${antreanKirim.length}` : ""}
+              </ActionChip>
+              <ActionChip
+                icon={BookCheck}
+                variant="primary"
+                onClick={() => {
+                  setTanggalPosting(tanggalHariIni());
+                  setIsPostingModalOpen(true);
+                }}
+                disabled={loading}
+              >
+                Posting ke Jurnal{kandidatPosting.length > 0 ? ` (${kandidatPosting.length})` : ""}
+              </ActionChip>
+              <ActionChip icon={Printer} onClick={handleCetakSemua}>
+                Cetak Semua Slip
+              </ActionChip>
+              <ActionChip
+                icon={Printer}
+                onClick={() => {
+                  setIsCetakTabel(true);
+                  setDataCetakList([]);
+                  setTimeout(() => {
+                    window.print();
+                    setTimeout(() => setIsCetakTabel(false), 500);
+                  }, 500);
+                }}
+              >
+                Cetak Tabel
+              </ActionChip>
+              <ActionChip icon={PlusCircle} onClick={() => setIsManageItemModalOpen(true)}>
+                Kelola Item Gaji
+              </ActionChip>
+            </>
+          }
+        />
 
         {status.message && (
           <div
-            className={`p-4 rounded-lg mb-6 flex items-center gap-3 border ${status.type === "error"
-              ? "bg-papua-red/10 border-papua-red/30 text-papua-red"
-              : "bg-papua-green/10 border-papua-green/30 text-papua-green"
-              }`}
+            className={`p-4 rounded-lg mb-6 flex flex-wrap items-center gap-3 border ${
+              status.type === "error"
+                ? "bg-papua-red/10 border-papua-red/30 text-papua-red"
+                : status.type === "warning"
+                  ? "bg-amber-50 border-amber-300 text-amber-800"
+                  : status.type === "info"
+                    ? "bg-sky-50 border-sky-200 text-sky-800"
+                    : "bg-papua-green/10 border-papua-green/30 text-papua-green"
+            }`}
           >
-            <CheckCircle2 className="w-5 h-5 shrink-0" />
-            <span className="text-sm font-medium">{status.message}</span>
+            {status.type === "info" ? (
+              <RefreshCw className="w-5 h-5 shrink-0 animate-spin" />
+            ) : status.type === "error" || status.type === "warning" ? (
+              <AlertTriangle className="w-5 h-5 shrink-0" />
+            ) : (
+              <CheckCircle2 className="w-5 h-5 shrink-0" />
+            )}
+            <span className="text-sm font-medium flex-1 min-w-[200px]">{status.message}</span>
+            {status.aksi && (
+              <a
+                href={status.aksi.url}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="flex items-center gap-1.5 bg-green-600 hover:bg-green-700 text-white px-3 py-1.5 rounded-lg text-xs font-bold"
+              >
+                <ExternalLink className="w-3.5 h-3.5" /> {status.aksi.label}
+              </a>
+            )}
+            {status.type !== "info" && (
+              <button
+                type="button"
+                onClick={() => setStatus({ type: "", message: "" })}
+                className="p-1 rounded hover:bg-black/5"
+                aria-label="Tutup pesan"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            )}
           </div>
         )}
 
-        <div className="bg-white rounded-xl border border-gray-100 shadow-sm overflow-hidden">
+        {(() => {
+          const tersimpan = dataRekapan.filter((d) => d.isSaved).length;
+          const diposting = dataRekapan.filter((d) => d.jurnalGajiId).length;
+          const terkirim = dataRekapan.filter((d) => d.slipTerkirim).length;
+          return (
+            <BentoGrid className="mb-4">
+              <StatTile
+                label="Total Gaji Bersih"
+                value={formatRupiah(totalNetGajiKeseluruhan)}
+                hint={`${dataRekapan.length} karyawan aktif · ${namaBulan[bulan - 1]} ${tahun}`}
+                tone="primary"
+                size="md"
+                icon={Wallet}
+                loading={loading}
+              />
+              <StatTile label="Gaji Pokok" value={formatRupiah(totalGajiPokok)} tone="soft" size="xs" loading={loading} />
+              <StatTile label="Total Potongan" value={formatRupiah(totalPotonganKeseluruhan)} tone="redSoft" size="xs" icon={TrendingDown} loading={loading} />
+              <Tile size="md" tone="soft">
+                <p className="text-[11px] font-bold uppercase tracking-wider opacity-75 mb-3">Progres Bulan Ini</p>
+                {[
+                  { label: "Kalkulasi disimpan", n: tersimpan, warna: "bg-papua-accent" },
+                  { label: "Diposting ke jurnal", n: diposting, warna: "bg-papua-green" },
+                  { label: "Slip dikirim", n: terkirim, warna: "bg-green-600" },
+                ].map((x) => (
+                  <div key={x.label} className="mb-2 last:mb-0">
+                    <div className="flex justify-between text-xs font-semibold">
+                      <span>{x.label}</span>
+                      <span>{x.n}/{dataRekapan.length}</span>
+                    </div>
+                    <div className="mt-1 h-2 rounded-full bg-papua-primary/10 overflow-hidden">
+                      <div className={`h-full rounded-full ${x.warna}`} style={{ width: `${dataRekapan.length ? (x.n / dataRekapan.length) * 100 : 0}%` }} />
+                    </div>
+                  </div>
+                ))}
+              </Tile>
+
+              {/* Kartu karyawan khusus HP */}
+              <Tile size="full" padded={false} className="md:hidden">
+                {loading ? (
+                  <div className="flex justify-center p-10">
+                    <RefreshCw className="w-6 h-6 text-papua-accent animate-spin" />
+                  </div>
+                ) : dataRekapan.length === 0 ? (
+                  <p className="p-6 text-center text-sm text-papua-primary/60">Tidak ada data karyawan aktif.</p>
+                ) : (
+                  <ul className="divide-y divide-papua-primary/5">
+                    {dataRekapan.map((data) => {
+                      const netGaji = hitungNetGaji(data);
+                      return (
+                        <li key={data.idKaryawan} className="px-4 py-3.5">
+                          <div className="flex items-start justify-between gap-3">
+                            <div className="min-w-0">
+                              <p className="text-sm font-bold truncate">{data.namaKaryawan}</p>
+                              <p className="text-xs text-papua-primary/55">
+                                {data.jabatan} · {data.hariHadir} hari hadir
+                              </p>
+                              <div className="mt-1.5 flex flex-wrap gap-1">
+                                {!data.isSaved && <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-papua-primary/5 text-papua-primary/50">BELUM DIHITUNG</span>}
+                                {data.isSaved && !data.jurnalGajiId && <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-papua-accent/25 text-papua-primary-dark">TERSIMPAN</span>}
+                                {data.jurnalGajiId && <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-papua-green text-white">DIPOSTING</span>}
+                                {data.slipTerkirim && <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-green-100 text-green-700">SLIP TERKIRIM</span>}
+                                {Number(data.panjar) > 0 && <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-700">PANJAR {formatRupiah(data.panjar)}</span>}
+                              </div>
+                            </div>
+                            <div className="text-right shrink-0">
+                              <p className="text-[10px] font-bold uppercase text-papua-primary/45">Gaji bersih</p>
+                              <p className="text-base font-extrabold text-papua-green-dark whitespace-nowrap">{formatRupiah(netGaji)}</p>
+                              <p className="text-[11px] text-papua-red whitespace-nowrap">− {formatRupiah(hitungPotongan(data))}</p>
+                            </div>
+                          </div>
+                          <div className="mt-3 grid grid-cols-4 gap-1.5">
+                            {data.jurnalGajiId ? (
+                              <button onClick={() => handleBatalPosting(data)} className="col-span-1 flex flex-col items-center gap-0.5 rounded-xl bg-amber-50 border border-amber-200 py-2 text-[10px] font-bold text-amber-700">
+                                <Undo2 className="w-4 h-4" /> Batal
+                              </button>
+                            ) : (
+                              <button onClick={() => openModalKalkulator(data)} className="col-span-1 flex flex-col items-center gap-0.5 rounded-xl bg-papua-primary text-white py-2 text-[10px] font-bold">
+                                <Calculator className="w-4 h-4" /> Hitung
+                              </button>
+                            )}
+                            <button onClick={() => handlePreviewSlip(data)} disabled={!data.isSaved} className="flex flex-col items-center gap-0.5 rounded-xl border border-papua-primary/10 py-2 text-[10px] font-bold disabled:opacity-30">
+                              <Eye className="w-4 h-4" /> Lihat
+                            </button>
+                            <button onClick={() => handleCetakSlip(data)} disabled={!data.isSaved} className="flex flex-col items-center gap-0.5 rounded-xl border border-papua-primary/10 py-2 text-[10px] font-bold disabled:opacity-30">
+                              <Printer className="w-4 h-4" /> Cetak
+                            </button>
+                            <button
+                              onClick={() => handleKirimWA(data)}
+                              disabled={!data.isSaved || isSendingWa}
+                              className={`flex flex-col items-center gap-0.5 rounded-xl py-2 text-[10px] font-bold disabled:opacity-30 ${data.slipTerkirim ? "bg-green-600 text-white" : "bg-green-100 text-green-700 border border-green-300"}`}
+                            >
+                              {data.slipTerkirim ? <CheckCheck className="w-4 h-4" /> : <Send className="w-4 h-4" />} WA
+                            </button>
+                          </div>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                )}
+              </Tile>
+            </BentoGrid>
+          );
+        })()}
+
+        <div className="hidden md:block bg-white rounded-3xl border border-papua-primary/10 shadow-sm overflow-hidden">
           <div className="p-3.5 bg-gray-50 border-b border-gray-200 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2">
             <div className="text-xs font-bold text-gray-700 uppercase tracking-wider flex items-center gap-2">
               <span>Tabel Rekapan Gaji</span>
@@ -822,13 +1043,6 @@ export default function RekapanGajiPage() {
                 {dataRekapan.length} Karyawan
               </span>
             </div>
-            <button
-              type="button"
-              onClick={() => setIsManageItemModalOpen(true)}
-              className="flex items-center gap-1.5 bg-emerald-600 hover:bg-emerald-700 text-white px-3 py-1.5 rounded-lg text-xs font-bold transition-all shadow-sm cursor-pointer"
-            >
-              <PlusCircle className="w-3.5 h-3.5" /> Kelola Item Gaji
-            </button>
           </div>
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs whitespace-nowrap">
@@ -906,15 +1120,30 @@ export default function RekapanGajiPage() {
                     return (
                       <tr
                         key={data.idKaryawan}
-                        className={`hover:bg-papua-accent/10/50 transition-colors ${data.isSaved ? "bg-papua-green/10/30" : ""}`}
+                        className={`hover:bg-papua-accent/10 transition-colors ${data.isSaved ? "bg-papua-green/10" : ""}`}
                       >
                         <td className="px-4 py-4 font-bold text-papua-primary">
                           {data.namaKaryawan}
-                          {data.isSaved && (
+                          {data.isSaved && !data.jurnalGajiId && (
                             <span className="ml-2 inline-block px-2 py-0.5 bg-papua-green/20 text-papua-green text-[9px] rounded-full">
                               TERSIMPAN
                             </span>
                           )}
+                          {data.jurnalGajiId && (
+                            <span className="ml-2 inline-block px-2 py-0.5 bg-emerald-600 text-white text-[9px] rounded-full" title={`Diposting ${data.tanggalPosting || ""}`}>
+                              DIPOSTING
+                            </span>
+                          )}
+                          {data.jurnalGajiId &&
+                            data.netGajiDiposting !== undefined &&
+                            data.netGajiDiposting !== netGaji && (
+                              <span
+                                className="ml-1 inline-flex items-center gap-0.5 px-2 py-0.5 bg-amber-100 text-amber-700 text-[9px] rounded-full"
+                                title={`Diposting ${formatRupiah(data.netGajiDiposting)}, sekarang ${formatRupiah(netGaji)} (gaji pokok/panjar berubah). Batalkan lalu posting ulang.`}
+                              >
+                                <AlertTriangle className="w-3 h-3" /> BERUBAH
+                              </span>
+                            )}
                         </td>
                         <td className="px-4 py-4 text-center font-medium text-gray-600">
                           {data.hariHadir} Hr
@@ -963,12 +1192,22 @@ export default function RekapanGajiPage() {
                           {formatRupiah(netGaji)}
                         </td>
                         <td className="px-4 py-4 text-center flex items-center justify-center gap-2">
-                          <button
-                            onClick={() => openModalKalkulator(data)}
-                            className="px-3 py-1.5 bg-blue-100 hover:bg-blue-200 text-papua-primary rounded text-xs font-bold transition-colors"
-                          >
-                            Kalkulasi
-                          </button>
+                          {data.jurnalGajiId ? (
+                            <button
+                              onClick={() => handleBatalPosting(data)}
+                              className="px-3 py-1.5 bg-amber-50 hover:bg-amber-100 text-amber-700 rounded text-xs font-bold transition-colors flex items-center gap-1 border border-amber-200"
+                              title="Batalkan posting agar kalkulasi dapat diubah"
+                            >
+                              <Undo2 className="w-3 h-3" /> Batal Posting
+                            </button>
+                          ) : (
+                            <button
+                              onClick={() => openModalKalkulator(data)}
+                              className="px-3 py-1.5 bg-blue-100 hover:bg-blue-200 text-papua-primary rounded text-xs font-bold transition-colors"
+                            >
+                              Kalkulasi
+                            </button>
+                          )}
 
                           <button
                             onClick={() => handlePreviewSlip(data)}
@@ -990,9 +1229,17 @@ export default function RekapanGajiPage() {
                           <button
                             onClick={() => handleKirimWA(data)}
                             disabled={!data.isSaved || isSendingWa}
-                            className="px-3 py-1.5 bg-green-100 hover:bg-green-200 text-green-700 rounded text-xs font-bold transition-colors disabled:opacity-30 flex items-center gap-1 border border-green-300"
+                            className={`px-3 py-1.5 rounded text-xs font-bold transition-colors disabled:opacity-30 flex items-center gap-1 border ${data.slipTerkirim ? "bg-green-600 hover:bg-green-700 text-white border-green-700" : "bg-green-100 hover:bg-green-200 text-green-700 border-green-300"}`}
+                            title={
+                              data.slipTerkirim
+                                ? `Dikirim ke ${data.slipTerkirim.nomor} pada ${new Date(data.slipTerkirim.waktu).toLocaleString("id-ID")}. Klik untuk kirim ulang.`
+                                : data.noHp
+                                  ? `Kirim slip ke ${data.noHp}`
+                                  : "Nomor WA belum diisi"
+                            }
                           >
-                            <Send className="w-3 h-3" /> {isSendingWa ? 'Mengirim...' : 'WA'}
+                            {data.slipTerkirim ? <CheckCheck className="w-3 h-3" /> : <Send className="w-3 h-3" />}
+                            {data.slipTerkirim ? "Terkirim" : "WA"}
                           </button>
                         </td>
                       </tr>
@@ -1069,9 +1316,9 @@ export default function RekapanGajiPage() {
           {/* Header Perusahaan */}
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '8px', borderBottom: '3px solid #8f3d1b', paddingBottom: '8px' }}>
             <div style={{ flex: 1 }}>
-              <h1 style={{ fontSize: '18px', fontWeight: 'bold', marginBottom: '2px', fontFamily: 'serif' }}>RUMAH ETNIK PAPUA</h1>
-              <p style={{ fontSize: '10px', marginBottom: '1px' }}>Aimas - Klamono KM 21, Kabupaten Sorong, Papua Barat Daya</p>
-              <p style={{ fontSize: '10px' }}>No. HP: 0821 9986 7918 | Email: officialrumahetnikpapua@gmail.com</p>
+              <h1 style={{ fontSize: '18px', fontWeight: 'bold', marginBottom: '2px', fontFamily: 'serif' }}>{INFO_YAYASAN.nama}</h1>
+              <p style={{ fontSize: '10px', marginBottom: '1px' }}>{INFO_YAYASAN.alamat}</p>
+              <p style={{ fontSize: '10px' }}>{INFO_YAYASAN.kontak}</p>
             </div>
             <div style={{ width: '80px', display: 'flex', justifyContent: 'flex-end' }}>
               <img src="/logo.jpg" alt="logo" style={{ width: '70px' }} onError={(e) => { e.target.style.display = 'none'; }} />
@@ -1196,14 +1443,14 @@ export default function RekapanGajiPage() {
       )}
 
       {isModalOpen && activeKaryawan && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 sm:p-0">
+        <div className="fixed inset-0 z-[80] flex items-end sm:items-center justify-center p-0 sm:p-4">
           <div
             className="fixed inset-0 bg-black/60 backdrop-blur-sm transition-opacity"
             onClick={() => setIsModalOpen(false)}
           />
           <form
             onSubmit={handleSimpanRekapan}
-            className="relative bg-white rounded-2xl w-full max-w-2xl shadow-2xl z-10 overflow-hidden flex flex-col max-h-[90vh]"
+            className="relative bg-white rounded-t-3xl sm:rounded-2xl w-full pb-[env(safe-area-inset-bottom)] sm:pb-0 max-w-2xl shadow-2xl z-10 overflow-hidden flex flex-col max-h-[90vh]"
           >
             {/* Header */}
             <div className="bg-gradient-to-r from-papua-primary to-gray-900 px-6 py-4 flex justify-between items-center shrink-0">
@@ -1496,9 +1743,219 @@ export default function RekapanGajiPage() {
         </div>
       )}
 
+      {/* MODAL POSTING GAJI KE JURNAL */}
+      {isPostingModalOpen && (
+        <div className="fixed inset-0 z-[80] flex items-end sm:items-center justify-center p-0 sm:p-4 print:hidden">
+          <div className="fixed inset-0 bg-black/60 backdrop-blur-sm" onClick={() => !isPosting && setIsPostingModalOpen(false)} />
+          <div className="relative bg-white rounded-t-3xl sm:rounded-2xl w-full pb-[env(safe-area-inset-bottom)] sm:pb-0 max-w-lg shadow-2xl z-10 overflow-hidden flex flex-col max-h-[90vh]">
+            <div className="bg-gradient-to-r from-emerald-700 to-emerald-900 px-6 py-4 flex justify-between items-center">
+              <div>
+                <h3 className="text-lg font-bold text-white">Posting Gaji ke Jurnal</h3>
+                <p className="text-white/80 text-xs">Periode {namaBulan[bulan - 1]} {tahun}</p>
+              </div>
+              <button type="button" onClick={() => setIsPostingModalOpen(false)} disabled={isPosting} className="text-white/70 hover:text-white p-2 rounded-full">
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <div className="p-6 overflow-y-auto space-y-4 text-sm">
+              <p className="text-gray-600">
+                Setiap karyawan dibuatkan satu jurnal: <b>Debit Biaya Gaji Karyawan</b> / <b>Kredit KAS</b> sebesar gaji bersih
+                (sudah dipotong panjar &amp; potongan lain).
+              </p>
+              <label className="block">
+                <span className="text-xs font-bold text-gray-600 uppercase">Tanggal Pembayaran</span>
+                <input
+                  type="date"
+                  value={tanggalPosting}
+                  onChange={(e) => setTanggalPosting(e.target.value)}
+                  className="mt-1 w-full border border-gray-300 rounded-lg px-3 py-2 text-sm"
+                />
+              </label>
+
+              {kandidatPosting.length > 0 ? (
+                <div className="border border-gray-200 rounded-lg divide-y divide-gray-100">
+                  {kandidatPosting.map((d) => (
+                    <div key={d.idKaryawan} className="flex justify-between px-3 py-2">
+                      <span className="font-medium text-gray-700">{d.namaKaryawan}</span>
+                      <span className="font-bold text-papua-primary">{formatRupiah(hitungNetGaji(d))}</span>
+                    </div>
+                  ))}
+                  <div className="flex justify-between px-3 py-2 bg-gray-50 font-bold">
+                    <span>Total kas keluar</span>
+                    <span className="text-emerald-700">{formatRupiah(totalKandidatPosting)}</span>
+                  </div>
+                </div>
+              ) : (
+                <p className="p-4 bg-gray-50 rounded-lg text-gray-500 text-center">
+                  Tidak ada gaji yang siap diposting. Simpan kalkulasi gaji terlebih dahulu.
+                </p>
+              )}
+
+              {jumlahBelumDisimpan > 0 && (
+                <p className="flex gap-2 p-3 rounded-lg bg-sky-50 text-sky-800 text-xs">
+                  <AlertCircle className="w-4 h-4 shrink-0" />
+                  {jumlahBelumDisimpan} karyawan belum disimpan kalkulasinya sehingga tidak ikut diposting.
+                </p>
+              )}
+              {panjarBelumTerjurnal.jumlah > 0 && (
+                <p className="flex gap-2 p-3 rounded-lg bg-amber-50 text-amber-800 text-xs">
+                  <AlertTriangle className="w-4 h-4 shrink-0" />
+                  Ada {panjarBelumTerjurnal.jumlah} panjar bulan ini ({formatRupiah(panjarBelumTerjurnal.total)}) yang belum
+                  tercatat di Jurnal Umum. Karena gaji yang diposting sudah dipotong panjar, catat panjar tersebut sebagai
+                  kas keluar agar saldo KAS tetap benar.
+                </p>
+              )}
+            </div>
+            <div className="p-5 border-t border-gray-100 bg-gray-50 flex justify-end gap-3">
+              <button type="button" onClick={() => setIsPostingModalOpen(false)} disabled={isPosting} className="px-5 py-2.5 bg-white border border-gray-200 text-gray-700 rounded-xl text-sm font-bold">
+                Batal
+              </button>
+              <button
+                type="button"
+                onClick={handlePostingGaji}
+                disabled={isPosting || kandidatPosting.length === 0 || !tanggalPosting}
+                className="px-5 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-sm font-bold flex items-center gap-2 disabled:opacity-50"
+              >
+                <BookCheck className="w-4 h-4" /> {isPosting ? "Memposting..." : `Posting ${kandidatPosting.length} Gaji`}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL ANTREAN KIRIM SLIP */}
+      {isAntreanOpen && (
+        <div className="fixed inset-0 z-[80] flex items-end sm:items-center justify-center p-0 sm:p-4 print:hidden">
+          <div className="fixed inset-0 bg-black/60 backdrop-blur-sm" onClick={() => setIsAntreanOpen(false)} />
+          <div className="relative bg-white rounded-t-3xl sm:rounded-2xl w-full pb-[env(safe-area-inset-bottom)] sm:pb-0 max-w-lg shadow-2xl z-10 overflow-hidden flex flex-col max-h-[90vh]">
+            <div className="bg-gradient-to-r from-green-700 to-green-900 px-6 py-4 flex justify-between items-center">
+              <div>
+                <h3 className="text-lg font-bold text-white">Kirim Slip via WhatsApp</h3>
+                <p className="text-white/80 text-xs">
+                  {namaBulan[bulan - 1]} {tahun} · {antreanKirim.filter((d) => d.slipTerkirim).length} dari {antreanKirim.length} sudah dikirim
+                </p>
+              </div>
+              <button type="button" onClick={() => setIsAntreanOpen(false)} className="text-white/70 hover:text-white p-2 rounded-full">
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <div className="p-4 overflow-y-auto divide-y divide-gray-100">
+              {antreanKirim.map((d) => (
+                <div key={d.idKaryawan} className="flex items-center justify-between gap-3 py-2.5">
+                  <div className="min-w-0">
+                    <p className="font-bold text-sm text-papua-primary truncate">{d.namaKaryawan}</p>
+                    <p className="text-xs text-gray-500">
+                      {d.noHp || <span className="text-amber-600">Nomor WA belum diisi</span>} · {formatRupiah(hitungNetGaji(d))}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => handleKirimWA(d)}
+                    disabled={isSendingWa}
+                    className={`shrink-0 px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1 border disabled:opacity-40 ${d.slipTerkirim ? "bg-white text-green-700 border-green-300" : "bg-green-600 text-white border-green-700 hover:bg-green-700"}`}
+                  >
+                    {d.slipTerkirim ? <CheckCheck className="w-3.5 h-3.5" /> : <Send className="w-3.5 h-3.5" />}
+                    {d.slipTerkirim ? "Kirim Ulang" : "Kirim"}
+                  </button>
+                </div>
+              ))}
+              {dataRekapan.length > antreanKirim.length && (
+                <p className="pt-3 text-xs text-gray-500">
+                  {dataRekapan.length - antreanKirim.length} karyawan belum disimpan kalkulasinya sehingga belum bisa dikirim.
+                </p>
+              )}
+            </div>
+            <div className="p-4 border-t border-gray-100 bg-gray-50 flex justify-end">
+              <button
+                type="button"
+                onClick={() => berikutnyaDikirim && handleKirimWA(berikutnyaDikirim)}
+                disabled={!berikutnyaDikirim || isSendingWa}
+                className="px-5 py-2.5 bg-green-600 hover:bg-green-700 text-white rounded-xl text-sm font-bold flex items-center gap-2 disabled:opacity-50"
+              >
+                <Send className="w-4 h-4" />
+                {berikutnyaDikirim ? `Kirim Berikutnya: ${berikutnyaDikirim.namaKaryawan}` : "Semua slip sudah dikirim"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL KIRIM SATU SLIP */}
+      {kirimSlip && (
+        <div className="fixed inset-0 z-[90] flex items-end sm:items-center justify-center p-0 sm:p-4 print:hidden">
+          <div className="fixed inset-0 bg-black/60 backdrop-blur-sm" onClick={() => !kirimSlip.menyiapkan && tutupKirimSlip()} />
+          <div className="relative bg-white rounded-t-3xl sm:rounded-2xl w-full pb-[env(safe-area-inset-bottom)] sm:pb-0 max-w-md shadow-2xl z-10 overflow-hidden">
+            <div className="px-6 pt-5 pb-3 flex justify-between items-start">
+              <div>
+                <h3 className="text-lg font-bold text-papua-primary">Kirim Slip ke {kirimSlip.data.namaKaryawan}</h3>
+                <p className="text-xs text-gray-500">WhatsApp +{kirimSlip.nomor} · {periodeTeks(kirimSlip.data)}</p>
+              </div>
+              <button type="button" onClick={tutupKirimSlip} disabled={kirimSlip.menyiapkan} className="text-gray-400 hover:text-gray-700 p-1">
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            {kirimSlip.menyiapkan ? (
+              <div className="px-6 pb-8 pt-4 flex flex-col items-center gap-3 text-sm text-gray-600">
+                <RefreshCw className="w-7 h-7 text-green-600 animate-spin" />
+                Menyiapkan PDF slip gaji...
+              </div>
+            ) : (
+              <div className="px-6 pb-6 space-y-3">
+                {kirimSlip.bisaBagikan && (
+                  <button
+                    type="button"
+                    onClick={bagikanPdfSlip}
+                    className="w-full flex items-center gap-3 p-3 rounded-xl bg-green-600 hover:bg-green-700 text-white text-left"
+                  >
+                    <Smartphone className="w-6 h-6 shrink-0" />
+                    <span>
+                      <span className="block font-bold text-sm">Bagikan PDF ke WhatsApp</span>
+                      <span className="block text-xs text-white/80">Pilih WhatsApp lalu nama karyawan. PDF langsung terlampir.</span>
+                    </span>
+                  </button>
+                )}
+                <a
+                  href={kirimSlip.urlChat}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  onClick={bukaChatSlip}
+                  className={`w-full flex items-center gap-3 p-3 rounded-xl text-left ${kirimSlip.bisaBagikan ? "bg-white border border-green-300 text-green-800 hover:bg-green-50" : "bg-green-600 hover:bg-green-700 text-white"}`}
+                >
+                  <Send className="w-6 h-6 shrink-0" />
+                  <span>
+                    <span className="block font-bold text-sm">Buka Chat WhatsApp {kirimSlip.data.namaKaryawan}</span>
+                    <span className={`block text-xs ${kirimSlip.bisaBagikan ? "text-green-700/80" : "text-white/80"}`}>
+                      Rincian slip lengkap sudah terisi. Tinggal tekan Kirim.
+                    </span>
+                  </span>
+                </a>
+                <a
+                  href={kirimSlip.urlPdf}
+                  download={kirimSlip.fileName}
+                  className="w-full flex items-center justify-center gap-2 p-2.5 rounded-xl border border-gray-200 text-gray-700 hover:bg-gray-50 text-sm font-medium"
+                >
+                  <Printer className="w-4 h-4" /> Unduh PDF Slip ({kirimSlip.fileName})
+                </a>
+                <details className="rounded-xl border border-gray-200 bg-gray-50">
+                  <summary className="cursor-pointer px-3 py-2 text-xs font-bold text-gray-600">Pratinjau pesan WhatsApp</summary>
+                  <pre className="max-h-64 overflow-y-auto whitespace-pre-wrap px-3 pb-3 text-[11px] leading-snug text-gray-700 font-mono">
+                    {kirimSlip.pesanChat}
+                  </pre>
+                </details>
+                <p className="text-[11px] text-gray-500 leading-relaxed">
+                  Tidak perlu bot atau server: pengiriman memakai WhatsApp di HP/laptop ini. Untuk melampirkan PDF
+                  di laptop, unduh PDF lalu seret ke chat WhatsApp.
+                </p>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
       {/* PREVIEW MODAL */}
       {isPreviewModalOpen && previewData && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 sm:p-6 bg-black/60 backdrop-blur-sm print:hidden">
+        <div className="fixed inset-0 z-[80] flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/60 backdrop-blur-sm print:hidden">
           <div className="bg-white rounded-2xl w-full max-w-4xl shadow-2xl overflow-hidden flex flex-col max-h-[95vh] relative">
             <div className="bg-gray-800 px-6 py-4 flex justify-between items-center shrink-0">
               <h3 className="text-lg font-bold text-white flex items-center gap-2">
@@ -1517,22 +1974,17 @@ export default function RekapanGajiPage() {
                   const cetakData = previewData;
                   const { incomeList, deductionList, totalPenghasilan, totalPotongan, netGajiCetak, maxRows } = getSlipLists(cetakData);
 
-                  const calculationDate = cetakData.tanggalKalkulasi ? new Date(cetakData.tanggalKalkulasi) : new Date();
-                  const strCalculationDate = `${calculationDate.getDate()} ${namaBulan[calculationDate.getMonth()]} ${calculationDate.getFullYear()}`;
-
-                  const urutanKaryawan = dataRekapan.findIndex(k => k.idKaryawan === cetakData.idKaryawan) + 1;
-                  const romawiBulan = ["I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X", "XI", "XII"];
-                  const strBulanRomawi = romawiBulan[(cetakData.periodeBulan || bulan) - 1];
-                  const strTahun = (cetakData.periodeTahun || tahun).toString();
+                  const strCalculationDate = tanggalSlip(cetakData.tanggalKalkulasi);
+                  const strNomorSlip = nomorSlip(cetakData.periodeBulan || bulan, cetakData.periodeTahun || tahun, urutanSlip(cetakData));
 
                   return (
                     <div className="w-full pt-3 pb-6 px-4 font-sans text-black">
                       {/* Header Logo & Perusahaan */}
                       <div className="flex items-center justify-between mb-5 border-b-4 border-[#8f3d1b] pb-4">
                         <div className="flex-1">
-                          <h1 className="text-xl sm:text-2xl font-black mb-1 text-[#8f3d1b] tracking-wider">RUMAH ETNIK PAPUA</h1>
-                          <p className="text-xs sm:text-sm font-semibold mb-0.5 text-gray-800">Aimas - Klamono KM 21, Kabupaten Sorong, Papua Barat Daya</p>
-                          <p className="text-xs sm:text-sm font-semibold text-gray-800">No. HP: 0821 9986 7918 | Email: officialrumahetnikpapua@gmail.com</p>
+                          <h1 className="text-xl sm:text-2xl font-black mb-1 text-[#8f3d1b] tracking-wider">{INFO_YAYASAN.nama}</h1>
+                          <p className="text-xs sm:text-sm font-semibold mb-0.5 text-gray-800">{INFO_YAYASAN.alamat}</p>
+                          <p className="text-xs sm:text-sm font-semibold text-gray-800">{INFO_YAYASAN.kontak}</p>
                         </div>
                         <div className="w-28 sm:w-36 flex justify-end">
                           <img
@@ -1559,7 +2011,7 @@ export default function RekapanGajiPage() {
                         </div>
                         <div className="flex gap-2">
                           <span className="w-24 sm:w-32 text-right text-gray-700">No. Slip Gaji</span>
-                          <span>: REP/SG/{strBulanRomawi}/{strTahun}/{urutanKaryawan}</span>
+                          <span>: {strNomorSlip}</span>
                         </div>
                       </div>
 
@@ -1678,10 +2130,10 @@ export default function RekapanGajiPage() {
                           <p className="font-normal whitespace-pre-wrap text-gray-600 mt-1 max-w-xs">{cetakData.catatan || "-"}</p>
                         </div>
                         <div className="text-center w-full sm:w-64">
-                          <p className="font-bold">Sorong, {strCalculationDate}</p>
-                          <p className="text-xs text-gray-500 font-medium mb-12">Manager / Pimpinan</p>
+                          <p className="font-bold">{INFO_YAYASAN.kota}, {strCalculationDate}</p>
+                          <p className="text-xs text-gray-500 font-medium mb-12">{INFO_YAYASAN.penandatangan}</p>
                           <div className="border-b border-gray-800 w-48 mx-auto"></div>
-                          <p className="text-xs font-bold mt-1 text-gray-700">( Management REP )</p>
+                          <p className="text-xs font-bold mt-1 text-gray-700">{INFO_YAYASAN.namaPenandatangan}</p>
                         </div>
                       </div>
                     </div>
@@ -1708,7 +2160,7 @@ export default function RekapanGajiPage() {
                 disabled={isSendingWa}
                 className="px-4 py-2 bg-green-600 hover:bg-green-700 text-white rounded-xl text-xs font-bold transition-all shadow-sm flex items-center gap-1.5 disabled:opacity-50"
               >
-                <Send className="w-3.5 h-3.5" /> {isSendingWa ? 'Mengirim...' : 'Kirim via WA'}
+                <Send className="w-3.5 h-3.5" /> {isSendingWa ? "Menyiapkan..." : "Kirim via WA"}
               </button>
             </div>
           </div>
@@ -1720,22 +2172,17 @@ export default function RekapanGajiPage() {
         {dataCetakList.map((cetakData, idx) => {
           const { incomeList, deductionList, totalPenghasilan, totalPotongan, netGajiCetak, maxRows } = getSlipLists(cetakData);
 
-          const calculationDate = cetakData.tanggalKalkulasi ? new Date(cetakData.tanggalKalkulasi) : new Date();
-          const strCalculationDate = `${calculationDate.getDate()} ${namaBulan[calculationDate.getMonth()]} ${calculationDate.getFullYear()}`;
-
-          const urutanKaryawan = dataRekapan.findIndex(k => k.idKaryawan === cetakData.idKaryawan) + 1;
-          const romawiBulan = ["I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X", "XI", "XII"];
-          const strBulanRomawi = romawiBulan[(cetakData.periodeBulan || bulan) - 1];
-          const strTahun = (cetakData.periodeTahun || tahun).toString();
+          const strCalculationDate = tanggalSlip(cetakData.tanggalKalkulasi);
+          const strNomorSlip = nomorSlip(cetakData.periodeBulan || bulan, cetakData.periodeTahun || tahun, urutanSlip(cetakData));
 
           return (
             <div key={idx} className="slip-container w-[794px] min-h-[1123px] p-8 mx-auto box-border font-sans text-black bg-white flex flex-col justify-between">
               {/* Header Kop Surat */}
               <div className="flex items-center justify-between mb-5 border-b-4 border-[#8f3d1b] pb-4">
                 <div className="flex-1">
-                  <h1 className="text-2xl font-black mb-1 text-[#8f3d1b] tracking-wider">RUMAH ETNIK PAPUA</h1>
-                  <p className="text-sm font-semibold mb-0.5 text-gray-800">Aimas - Klamono KM 21, Kabupaten Sorong, Papua Barat Daya</p>
-                  <p className="text-sm font-semibold text-gray-800">No. HP: 0821 9986 7918 | Email: officialrumahetnikpapua@gmail.com</p>
+                  <h1 className="text-2xl font-black mb-1 text-[#8f3d1b] tracking-wider">{INFO_YAYASAN.nama}</h1>
+                  <p className="text-sm font-semibold mb-0.5 text-gray-800">{INFO_YAYASAN.alamat}</p>
+                  <p className="text-sm font-semibold text-gray-800">{INFO_YAYASAN.kontak}</p>
                 </div>
                 <div className="w-36 flex justify-end">
                   <img
@@ -1762,7 +2209,7 @@ export default function RekapanGajiPage() {
                 </div>
                 <div className="flex gap-2">
                   <span className="w-32 text-right text-gray-700">No. Slip Gaji</span>
-                  <span>: REP/SG/{strBulanRomawi}/{strTahun}/{urutanKaryawan}</span>
+                  <span>: {strNomorSlip}</span>
                 </div>
               </div>
 
@@ -1881,10 +2328,10 @@ export default function RekapanGajiPage() {
                   <p className="font-normal whitespace-pre-wrap text-gray-600 mt-1 max-w-xs">{cetakData.catatan || "-"}</p>
                 </div>
                 <div className="text-center w-64">
-                  <p className="font-bold">Sorong, {strCalculationDate}</p>
-                  <p className="text-xs text-gray-500 font-medium mb-12">Manager / Pimpinan</p>
+                  <p className="font-bold">{INFO_YAYASAN.kota}, {strCalculationDate}</p>
+                  <p className="text-xs text-gray-500 font-medium mb-12">{INFO_YAYASAN.penandatangan}</p>
                   <div className="border-b border-gray-800 w-48 mx-auto"></div>
-                  <p className="text-xs font-bold mt-1 text-gray-700">( Management REP )</p>
+                  <p className="text-xs font-bold mt-1 text-gray-700">{INFO_YAYASAN.namaPenandatangan}</p>
                 </div>
               </div>
             </div>
@@ -1894,12 +2341,12 @@ export default function RekapanGajiPage() {
 
       {/* MODAL KELOLA ITEM GAJI CUSTOM */}
       {isManageItemModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 sm:p-0 print:hidden">
+        <div className="fixed inset-0 z-[80] flex items-end sm:items-center justify-center p-0 sm:p-4 print:hidden">
           <div
             className="fixed inset-0 bg-black/60 backdrop-blur-sm transition-opacity"
             onClick={() => setIsManageItemModalOpen(false)}
           />
-          <div className="relative bg-white rounded-2xl w-full max-w-lg shadow-2xl z-10 overflow-hidden flex flex-col max-h-[90vh]">
+          <div className="relative bg-white rounded-t-3xl sm:rounded-2xl w-full pb-[env(safe-area-inset-bottom)] sm:pb-0 max-w-lg shadow-2xl z-10 overflow-hidden flex flex-col max-h-[90vh]">
             {/* Header */}
             <div className="bg-gradient-to-r from-emerald-700 to-gray-900 px-6 py-4 flex justify-between items-center shrink-0">
               <div className="flex items-center gap-3">

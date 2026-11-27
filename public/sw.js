@@ -1,10 +1,12 @@
-const CACHE_NAME = "sik-rep-cache-v4";
+const CACHE_NAME = "sik-rep-cache-v5";
 const PRECACHE_URLS = [
   "/",
   "/manifest.json",
   "/logo.jpg",
   "/icons/icon-192x192.png",
   "/icons/icon-512x512.png",
+  "/icons/icon-maskable-512x512.png",
+  "/icons/apple-touch-icon.png",
 ];
 
 self.addEventListener("install", (event) => {

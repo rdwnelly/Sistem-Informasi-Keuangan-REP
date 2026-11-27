@@ -12,7 +12,11 @@ import {
   where,
 } from "firebase/firestore";
 import { db } from "@/lib/firebase";
+import { tambahJurnalDoubleEntry, hapusJurnalDoubleEntry } from "@/lib/firestore";
+import { tanggalHariIni, getDaftarTahun, NAMA_BULAN } from "@/lib/akuntansi";
+import { BentoGrid, Tile, TileHeader, StatTile, PageHeader, ActionChip, Field, EmptyState, StatusBanner, inputKelas, selectKelas } from "@/components/ui/Bento";
 import {
+  BookCheck,
   WalletCards,
   Plus,
   AlertCircle,
@@ -33,9 +37,28 @@ export default function PanjarPage() {
 
   const [formData, setFormData] = useState({
     karyawanId: "",
-    tanggal: new Date().toISOString().split("T")[0],
+    tanggal: tanggalHariIni(),
     nominal: "",
   });
+
+  // Catat panjar sebagai kas keluar di Jurnal Umum (Debit Biaya Gaji Karyawan, Kredit KAS).
+  // Pilihan diingat per perangkat.
+  const [catatKeJurnal, setCatatKeJurnal] = useState(true);
+  useEffect(() => {
+    try {
+      const simpan = localStorage.getItem("panjar_catat_jurnal");
+      if (simpan !== null) setCatatKeJurnal(simpan === "1");
+    } catch {}
+  }, []);
+  const ubahCatatKeJurnal = (val) => {
+    setCatatKeJurnal(val);
+    try {
+      localStorage.setItem("panjar_catat_jurnal", val ? "1" : "0");
+    } catch {}
+  };
+
+  // Status rekap gaji per karyawan pada bulan terpilih: { [idKaryawan]: { tersimpan, diposting } }
+  const [statusGaji, setStatusGaji] = useState({});
 
   const fetchData = useCallback(async () => {
     setLoading(true);
@@ -72,6 +95,21 @@ export default function PanjarPage() {
         }
       });
       setPanjarList(dataPanjar);
+
+      // 3. Status rekap gaji bulan ini (untuk menentukan status pemotongan panjar)
+      const snapGaji = await getDocs(
+        query(
+          collection(db, "gaji_bulanan"),
+          where("periodeBulan", "==", bulan),
+          where("periodeTahun", "==", tahun),
+        ),
+      );
+      const peta = {};
+      snapGaji.forEach((d) => {
+        const g = d.data();
+        peta[g.idKaryawan] = { tersimpan: !!g.isSaved, diposting: !!g.jurnalGajiId };
+      });
+      setStatusGaji(peta);
     } catch (error) {
       console.error("Error fetching data:", error);
       setStatus({ type: "error", message: "Gagal memuat data dari database." });
@@ -99,32 +137,74 @@ export default function PanjarPage() {
       (k) => k.id === formData.karyawanId,
     );
 
-    try {
-      await addDoc(collection(db, "panjar"), {
-        karyawanId: karyawanTerpilih.id,
-        namaKaryawan: karyawanTerpilih.nama,
-        tanggal: formData.tanggal,
-        nominal: Number(formData.nominal),
-        isLunas: false, // Menandakan belum dipotong dari gaji
-        timestamp: serverTimestamp(),
-      });
+    const nominal = Number(formData.nominal);
+    if (!(nominal > 0)) {
+      setStatus({ type: "error", message: "Nominal panjar harus lebih besar dari 0." });
+      return;
+    }
+    const dataPanjar = {
+      karyawanId: karyawanTerpilih.id,
+      namaKaryawan: karyawanTerpilih.nama,
+      tanggal: formData.tanggal,
+      nominal,
+      isLunas: false, // Menandakan belum dipotong dari gaji
+      timestamp: serverTimestamp(),
+    };
 
-      setStatus({ type: "success", message: "Panjar berhasil dicatat!" });
+    try {
+      if (catatKeJurnal) {
+        // Panjar + jurnal kas keluar disimpan dalam satu transaksi atomik
+        const panjarRef = doc(collection(db, "panjar"));
+        const res = await tambahJurnalDoubleEntry(
+          formData.tanggal,
+          `Panjar (kasbon) ${karyawanTerpilih.nama}`,
+          "biaya_gaji_karyawan",
+          "kas",
+          nominal,
+          {
+            sumber: "panjar",
+            sumberRef: { koleksi: "panjar", id: panjarRef.id, field: "jurnalId" },
+            sumberData: dataPanjar,
+          },
+        );
+        if (!res.success) throw new Error(res.message);
+      } else {
+        await addDoc(collection(db, "panjar"), dataPanjar);
+      }
+
+      setStatus({
+        type: "success",
+        message: catatKeJurnal
+          ? "Panjar dicatat dan kas keluar sudah masuk Jurnal Umum."
+          : "Panjar berhasil dicatat!",
+      });
       setFormData({ ...formData, nominal: "" });
       fetchData();
     } catch (error) {
-      setStatus({ type: "error", message: "Gagal mencatat panjar." });
+      setStatus({ type: "error", message: `Gagal mencatat panjar. ${error.message || ""}` });
     }
     setTimeout(() => setStatus({ type: "", message: "" }), 3000);
   };
 
-  const handleDelete = async (id, nama) => {
-    if (!window.confirm(`Hapus catatan panjar untuk ${nama}?`)) return;
+  const handleDelete = async (panjar) => {
+    const pesanJurnal = panjar.jurnalId
+      ? "\nJurnal kas keluar yang terkait juga akan dibatalkan dan saldo dikembalikan."
+      : "";
+    if (!window.confirm(`Hapus catatan panjar untuk ${panjar.namaKaryawan}?${pesanJurnal}`)) return;
     try {
-      await deleteDoc(doc(db, "panjar", id));
+      if (panjar.jurnalId) {
+        const res = await hapusJurnalDoubleEntry(panjar.jurnalId, { hapusSumber: true });
+        if (!res.success) {
+          // Jurnal sudah tidak ada: hapus catatan panjarnya saja
+          if (res.message.includes("tidak ditemukan")) await deleteDoc(doc(db, "panjar", panjar.id));
+          else throw new Error(res.message);
+        }
+      } else {
+        await deleteDoc(doc(db, "panjar", panjar.id));
+      }
       fetchData();
     } catch (error) {
-      alert("Gagal menghapus catatan panjar.");
+      alert(`Gagal menghapus catatan panjar. ${error.message || ""}`);
     }
   };
 
@@ -141,216 +221,162 @@ export default function PanjarPage() {
       year: "numeric",
     });
 
+  const totalPanjar = panjarList.reduce((a, p) => a + (Number(p.nominal) || 0), 0);
+  const jumlahKaryawanPanjar = new Set(panjarList.map((p) => p.karyawanId)).size;
+  const labelStatus = (panjar) => {
+    const g = statusGaji[panjar.karyawanId];
+    if (g?.diposting) return { teks: "Lunas", kelas: "bg-papua-green/15 text-papua-green-dark" };
+    if (g?.tersimpan) return { teks: "Dipotong di gaji", kelas: "bg-sky-100 text-sky-700" };
+    return { teks: "Menunggu gajian", kelas: "bg-amber-100 text-amber-700" };
+  };
+
   return (
-    <div className="max-w-5xl mx-auto pb-12">
-      <div className="mb-8">
-        <h1 className="text-2xl font-bold text-papua-primary">
-          Catatan Panjar (Kasbon)
-        </h1>
-        <p className="text-gray-500 mt-1">
-          Pencatatan uang muka karyawan sebelum tanggal gajian.
-        </p>
-      </div>
+    <div className="max-w-7xl mx-auto">
+      <PageHeader
+        title="Catatan Panjar"
+        subtitle="Uang muka (kasbon) karyawan sebelum gajian"
+        icon={WalletCards}
+        actions={
+          <>
+            <select value={bulan} onChange={(e) => setBulan(Number(e.target.value))} className={`${selectKelas} shrink-0`} aria-label="Bulan">
+              {NAMA_BULAN.map((nama, idx) => (
+                <option key={nama} value={idx + 1}>{nama}</option>
+              ))}
+            </select>
+            <select value={tahun} onChange={(e) => setTahun(Number(e.target.value))} className={`${selectKelas} shrink-0`} aria-label="Tahun">
+              {getDaftarTahun(tahun).map((thn) => (
+                <option key={thn} value={thn}>{thn}</option>
+              ))}
+            </select>
+            <ActionChip icon={RefreshCw} onClick={fetchData} disabled={loading}>
+              Muat Ulang
+            </ActionChip>
+          </>
+        }
+      />
 
-      {status.message && (
-        <div
-          className={`p-4 rounded-lg mb-6 flex items-center gap-3 border ${status.type === "error" ? "bg-papua-red/10 border-papua-red/30 text-papua-red" : status.type === "success" ? "bg-papua-green/10 border-papua-green/30 text-papua-green" : "bg-papua-accent/10 border-papua-accent/20 text-papua-primary"}`}
-        >
-          <AlertCircle className="w-5 h-5 shrink-0" />
-          <span className="text-sm font-medium">{status.message}</span>
-        </div>
-      )}
+      <StatusBanner status={status} />
 
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        {/* FORM INPUT PANJAR */}
-        <div className="bg-white rounded-xl border border-gray-100 shadow-sm p-6 lg:col-span-1 h-fit">
-          <div className="flex items-center gap-2 mb-6 border-b border-gray-100 pb-4">
-            <WalletCards className="w-5 h-5 text-papua-primary" />
-            <h2 className="text-lg font-bold text-papua-primary">
-              Input Panjar Baru
-            </h2>
-          </div>
-
-          <form onSubmit={handleSubmit} className="space-y-5">
-            <div className="space-y-2">
-              <label className="text-sm font-semibold text-gray-700">
-                Tanggal Pengambilan
-              </label>
-              <input
-                type="date"
-                name="tanggal"
-                required
-                value={formData.tanggal}
-                onChange={handleInputChange}
-                className="w-full border border-gray-300 rounded-lg px-4 py-2.5 outline-none focus:ring-2 focus:ring-papua-primary text-sm"
-              />
-            </div>
-
-            <div className="space-y-2">
-              <label className="text-sm font-semibold text-gray-700">
-                Nama Karyawan
-              </label>
-              <select
-                name="karyawanId"
-                required
-                value={formData.karyawanId}
-                onChange={handleInputChange}
-                className="w-full border border-gray-300 rounded-lg px-4 py-2.5 outline-none focus:ring-2 focus:ring-papua-primary text-sm bg-white"
-              >
-                <option value="">-- Pilih Karyawan --</option>
+      <BentoGrid>
+        {/* FORM */}
+        <Tile size="md" rows={2}>
+          <TileHeader icon={Plus} title="Catat Panjar Baru" subtitle="Otomatis dipotong di gaji bulan yang sama" />
+          <form onSubmit={handleSubmit} className="space-y-3.5">
+            <Field label="Karyawan">
+              <select name="karyawanId" required value={formData.karyawanId} onChange={handleInputChange} className={inputKelas}>
+                <option value="">Pilih karyawan</option>
                 {karyawanList.map((k) => (
-                  <option key={k.id} value={k.id}>
-                    {k.nama}
-                  </option>
+                  <option key={k.id} value={k.id}>{k.nama}</option>
                 ))}
               </select>
+            </Field>
+            <div className="grid grid-cols-2 gap-3">
+              <Field label="Tanggal">
+                <input type="date" name="tanggal" required value={formData.tanggal} onChange={handleInputChange} className={inputKelas} />
+              </Field>
+              <Field label="Nominal (Rp)" hint={Number(formData.nominal) > 0 ? formatRupiah(Number(formData.nominal)) : undefined}>
+                <input
+                  type="number"
+                  inputMode="numeric"
+                  name="nominal"
+                  required
+                  min="1"
+                  placeholder="100000"
+                  value={formData.nominal}
+                  onChange={handleInputChange}
+                  className={`${inputKelas} font-bold`}
+                />
+              </Field>
             </div>
-
-            <div className="space-y-2">
-              <label className="text-sm font-semibold text-gray-700">
-                Nominal (Rp)
-              </label>
+            <label className="flex items-start gap-3 p-3 rounded-2xl border border-papua-primary/10 bg-[#F5EFE6] cursor-pointer">
               <input
-                type="number"
-                name="nominal"
-                required
-                min="1"
-                placeholder="Contoh: 100000"
-                value={formData.nominal}
-                onChange={handleInputChange}
-                className="w-full border border-gray-300 rounded-lg px-4 py-2.5 outline-none focus:ring-2 focus:ring-papua-primary text-sm"
+                type="checkbox"
+                checked={catatKeJurnal}
+                onChange={(e) => ubahCatatKeJurnal(e.target.checked)}
+                className="mt-0.5 w-5 h-5 accent-papua-primary shrink-0"
               />
-            </div>
-
+              <span className="text-xs text-papua-primary/75 leading-relaxed">
+                <span className="font-bold text-papua-primary block">Catat kas keluar di Jurnal Umum</span>
+                Debit <b>Biaya Gaji Karyawan</b> / Kredit <b>KAS</b>. Matikan bila sudah dijurnal manual.
+              </span>
+            </label>
             <button
               type="submit"
-              className="w-full flex items-center justify-center gap-2 bg-papua-primary hover:bg-papua-primary text-white px-4 py-2.5 rounded-lg text-sm font-bold transition-colors shadow-sm pt-4 mt-2"
+              className="w-full flex items-center justify-center gap-2 rounded-2xl bg-papua-primary hover:bg-papua-primary-light text-white py-3.5 text-base font-bold"
             >
-              <Plus className="w-4 h-4" /> Simpan Catatan Panjar
+              <Plus className="w-5 h-5" /> Simpan Panjar
             </button>
           </form>
-        </div>
+        </Tile>
 
-        {/* TABEL RIWAYAT PANJAR */}
-        <div className="bg-white rounded-xl border border-gray-100 shadow-sm lg:col-span-2 overflow-hidden">
-          <div className="p-5 border-b border-gray-100 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 bg-gray-50">
-            <h2 className="text-lg font-bold text-papua-primary">
-              Riwayat Panjar Karyawan
-            </h2>
+        <StatTile
+          label="Total Panjar"
+          value={formatRupiah(totalPanjar)}
+          hint={`${NAMA_BULAN[bulan - 1]} ${tahun}`}
+          tone="accent"
+          size="xs"
+          icon={WalletCards}
+          loading={loading}
+          className="lg:col-span-2 2xl:col-span-3"
+        />
+        <StatTile label="Jumlah Catatan" value={`${panjarList.length}`} hint="transaksi panjar" tone="primary" size="xs" loading={loading} />
+        <StatTile label="Karyawan" value={`${jumlahKaryawanPanjar}`} hint="mengambil panjar" tone="soft" size="xs" loading={loading} />
+        <Tile size="xs" tone="soft" className="2xl:col-span-1 lg:col-span-2">
+          <p className="text-[11px] font-bold uppercase tracking-wider opacity-75 mb-2">Status</p>
+          <ul className="space-y-1 text-xs">
+            <li><span className="font-bold text-amber-700">Menunggu gajian</span> · belum direkap</li>
+            <li><span className="font-bold text-sky-700">Dipotong di gaji</span> · rekap tersimpan</li>
+            <li><span className="font-bold text-papua-green-dark">Lunas</span> · gaji diposting</li>
+          </ul>
+        </Tile>
 
-            <div className="flex items-center gap-2">
-              <Calendar className="w-4 h-4 text-gray-500" />
-              <select
-                value={bulan}
-                onChange={(e) => setBulan(Number(e.target.value))}
-                className="border border-gray-300 rounded-md px-2 py-1 text-xs bg-white"
-              >
-                {[
-                  "JANUARI",
-                  "FEBRUARI",
-                  "MARET",
-                  "APRIL",
-                  "MEI",
-                  "JUNI",
-                  "JULI",
-                  "AGUSTUS",
-                  "SEPTEMBER",
-                  "OKTOBER",
-                  "NOVEMBER",
-                  "DESEMBER",
-                ].map((nama, idx) => (
-                  <option key={idx} value={idx + 1}>
-                    {nama}
-                  </option>
-                ))}
-              </select>
-              <select
-                value={tahun}
-                onChange={(e) => setTahun(Number(e.target.value))}
-                className="border border-gray-300 rounded-md px-2 py-1 text-xs bg-white"
-              >
-                {[2024, 2025, 2026, 2027].map((thn) => (
-                  <option key={thn} value={thn}>
-                    {thn}
-                  </option>
-                ))}
-              </select>
+        {/* RIWAYAT */}
+        <Tile size="full" padded={false}>
+          <div className="p-4 md:p-5 pb-2">
+            <TileHeader icon={Calendar} title="Riwayat Panjar" subtitle={`${NAMA_BULAN[bulan - 1]} ${tahun}`} className="mb-0" />
+          </div>
+          {loading ? (
+            <div className="flex justify-center p-10">
+              <RefreshCw className="w-6 h-6 text-papua-accent animate-spin" />
             </div>
-          </div>
-
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-sm">
-              <thead className="bg-white text-gray-500 font-medium border-b border-gray-100">
-                <tr>
-                  <th className="px-4 py-3 sm:px-6 sm:py-4">Tanggal</th>
-                  <th className="px-4 py-3 sm:px-6 sm:py-4">Nama Karyawan</th>
-                  <th className="px-4 py-3 sm:px-6 sm:py-4 text-right">Nominal (Rp)</th>
-                  <th className="px-4 py-3 sm:px-6 sm:py-4 text-center">Status Pemotongan</th>
-                  <th className="px-4 py-3 sm:px-6 sm:py-4 text-center">Aksi</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-gray-50">
-                {loading ? (
-                  <tr>
-                    <td colSpan="5" className="px-6 py-12 text-center">
-                      <RefreshCw className="w-6 h-6 text-papua-accent animate-spin mx-auto" />
-                    </td>
-                  </tr>
-                ) : panjarList.length === 0 ? (
-                  <tr>
-                    <td
-                      colSpan="5"
-                      className="px-6 py-12 text-center text-gray-500"
+          ) : panjarList.length === 0 ? (
+            <EmptyState icon={WalletCards} title="Tidak ada panjar pada bulan ini" />
+          ) : (
+            <ul className="divide-y divide-papua-primary/5">
+              {panjarList.map((panjar) => {
+                const st = labelStatus(panjar);
+                const terkunci = !!statusGaji[panjar.karyawanId]?.diposting;
+                return (
+                  <li key={panjar.id} className="flex items-center gap-3 px-4 md:px-5 py-3">
+                    <div className="flex-1 min-w-0">
+                      <p className="text-sm font-bold truncate">{panjar.namaKaryawan}</p>
+                      <p className="text-xs text-papua-primary/55">{formatTanggal(panjar.tanggal)}</p>
+                      <div className="mt-1 flex flex-wrap gap-1.5">
+                        <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${st.kelas}`}>{st.teks}</span>
+                        {panjar.jurnalId && (
+                          <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-papua-primary/5 text-papua-primary/60 inline-flex items-center gap-1">
+                            <BookCheck className="w-3 h-3" /> Terjurnal
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                    <span className="text-sm font-bold whitespace-nowrap">{formatRupiah(panjar.nominal)}</span>
+                    <button
+                      onClick={() => handleDelete(panjar)}
+                      disabled={terkunci}
+                      className="grid place-items-center w-9 h-9 rounded-xl text-papua-primary/40 hover:text-papua-red hover:bg-papua-red/10 disabled:opacity-30"
+                      title={terkunci ? "Tidak dapat dihapus karena gaji bulan ini sudah diposting" : "Hapus panjar"}
+                      aria-label={`Hapus panjar ${panjar.namaKaryawan}`}
                     >
-                      Tidak ada catatan panjar pada bulan ini.
-                    </td>
-                  </tr>
-                ) : (
-                  panjarList.map((panjar) => (
-                    <tr
-                      key={panjar.id}
-                      className="hover:bg-gray-50 transition-colors"
-                    >
-                      <td className="px-4 py-3 sm:px-6 sm:py-4 text-gray-500 whitespace-nowrap">
-                        {formatTanggal(panjar.tanggal)}
-                      </td>
-                      <td className="px-4 py-3 sm:px-6 sm:py-4 font-bold text-papua-primary">
-                        {panjar.namaKaryawan}
-                      </td>
-                      <td className="px-4 py-3 sm:px-6 sm:py-4 text-right font-semibold text-gray-800 whitespace-nowrap">
-                        {formatRupiah(panjar.nominal)}
-                      </td>
-                      <td className="px-4 py-3 sm:px-6 sm:py-4 text-center">
-                        <span
-                          className={`px-2 py-1 text-[10px] font-bold rounded uppercase tracking-wider ${panjar.isLunas ? "bg-papua-green/20 text-papua-green" : "bg-amber-100 text-amber-700"}`}
-                        >
-                          {panjar.isLunas ? "SUDAH DIPOTONG" : "BELUM LUNAS"}
-                        </span>
-                      </td>
-                      <td className="px-4 py-3 sm:px-6 sm:py-4 text-center">
-                        <button
-                          onClick={() =>
-                            handleDelete(panjar.id, panjar.namaKaryawan)
-                          }
-                          disabled={panjar.isLunas}
-                          className="p-2 text-gray-400 hover:text-papua-red hover:bg-papua-red/10 rounded-lg transition-colors disabled:opacity-30 disabled:hover:bg-transparent"
-                          title={
-                            panjar.isLunas
-                              ? "Tidak dapat dihapus karena sudah masuk rekapan gaji"
-                              : "Hapus Panjar"
-                          }
-                        >
-                          <Trash2 className="w-4 h-4" />
-                        </button>
-                      </td>
-                    </tr>
-                  ))
-                )}
-              </tbody>
-            </table>
-          </div>
-        </div>
-      </div>
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </Tile>
+      </BentoGrid>
     </div>
   );
 }

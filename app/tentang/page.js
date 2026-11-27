@@ -1,151 +1,107 @@
 "use client";
-import {
-  Building2,
-  MapPin,
-  Globe,
-  CheckCircle2,
-  Server,
-  Users,
-} from "lucide-react";
+import { Building2, MapPin, Globe, CheckCircle2, Server, Users, Smartphone } from "lucide-react";
+import { BentoGrid, Tile, TileHeader, PageHeader } from "@/components/ui/Bento";
+
+const EKOSISTEM = [
+  {
+    judul: "Sistem Manajemen Reservasi Homestay",
+    isi: "Mengelola ketersediaan kamar, riwayat tamu, dan layanan hospitality yang terintegrasi.",
+  },
+  {
+    judul: "Sistem Informasi Keuangan (SIK-REP)",
+    isi: "Memastikan pencatatan akuntansi, buku besar, dan laba-rugi berjalan secara real-time dan akurat.",
+  },
+  {
+    judul: "Operasional Manajemen Gudang (OMG)",
+    isi: "Mengelola rantai pasok (supply chain) suvenir kerajinan tangan lokal dan bahan baku unit bisnis.",
+  },
+];
+
+const PENGURUS = [
+  { inisial: "FB", nama: "Fricky Mosche Burdam", jabatan: "Ketua Pembina Yayasan" },
+  { inisial: "MW", nama: "Mitshi Wanma", jabatan: "Ketua Pengurus / Pimpinan REP" },
+];
 
 export default function TentangPage() {
   return (
-    <div className="max-w-6xl mx-auto pb-12">
-      {/* Header */}
-      <div className="mb-8 border-b border-gray-200 pb-5">
-        <div className="flex items-center gap-3">
-          <div className="p-2 bg-gray-100 rounded-lg">
-            <Building2 className="w-6 h-6 text-gray-700" />
-          </div>
-          <div>
-            <h1 className="text-2xl font-bold text-gray-900">
-              Tentang Aplikasi
-            </h1>
-            <p className="text-gray-500 mt-1">
-              Sistem Informasi Keuangan & Operasional (SIK-REP)
-            </p>
-          </div>
-        </div>
-      </div>
+    <div className="max-w-7xl mx-auto">
+      <PageHeader title="Tentang Aplikasi" subtitle="Sistem Informasi Keuangan & Operasional (SIK-REP)" icon={Building2} />
 
-      {/* Main Content Grid */}
-      <div className="flex flex-col gap-6">
-        {/* Top Section - Yayasan Info */}
-        <div className="bg-white rounded-2xl border border-gray-200 shadow-sm overflow-hidden">
-          <div className="bg-gray-50 px-6 py-4 border-b border-gray-200 flex items-center gap-3">
-            <Building2 className="w-5 h-5 text-gray-600" />
-            <h2 className="text-lg font-bold text-gray-800">
-              Yayasan Rumah Etnik Papua (REP)
-            </h2>
-          </div>
-          <div className="p-6 md:p-8 space-y-6">
-            <div className="flex items-center gap-2 bg-gray-50 p-4 rounded-xl border border-gray-100 w-full">
-              <MapPin className="w-5 h-5 text-yellow-500 shrink-0" />
-              <span className="text-sm text-gray-700 font-medium">
-                Jalan Baru Aimas - Klamono Km. 21, Kabupaten Sorong, Provinsi Papua Barat Daya.
-              </span>
-            </div>
-
-            <p className="text-gray-600 text-sm md:text-base leading-relaxed text-justify">
-              Kami didirikan dengan visi luhur untuk menjadi pusat wisata budaya dan edukasi Papua yang berkelanjutan, serta menjadi motor penggerak pelestarian budaya dan pemberdayaan masyarakat asli Papua.
-            </p>
-            <p className="text-gray-600 text-sm md:text-base leading-relaxed text-justify">
-              Sebagai wujud nyata pelestarian adat istiadat, REP menghadirkan pengalaman autentik melalui berbagai fasilitas unggulan, seperti wisata arsitektur rumah tradisional, Museum Budaya Mini, penyewaan pakaian adat, sajian kuliner khas di <span className="font-bold">Yaswar Cafe</span>, atraksi seni pertunjukan, hingga fasilitas akomodasi <span className="font-bold">Homestay</span> bernuansa etnik Papua.
-            </p>
-          </div>
-        </div>
-
-        {/* Bottom Columns */}
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-          {/* Left Column - Misi Digitalisasi */}
-          <div className="lg:col-span-7 bg-white rounded-2xl border border-gray-200 shadow-sm p-6 md:p-8 flex flex-col">
-            <div className="flex items-center gap-3 mb-6">
-              <Globe className="w-5 h-5 text-blue-600" />
-              <h2 className="text-lg font-bold text-gray-800">Misi Digitalisasi Kami</h2>
-            </div>
-
-            <p className="text-gray-600 text-sm leading-relaxed mb-6 text-justify">
-              Sistem ini merupakan bagian dari langkah transformasi digital Yayasan Rumah Etnik Papua untuk menghadirkan tata kelola administrasi yang efisien, transparan, dan profesional. Ekosistem digital REP mencakup:
-            </p>
-
-            <div className="space-y-5 mb-8 flex-1">
-              <div className="flex gap-4">
-                <CheckCircle2 className="w-5 h-5 text-green-500 shrink-0 mt-0.5" />
-                <div>
-                  <h4 className="font-bold text-gray-800 text-sm mb-1">Sistem Manajemen Reservasi Homestay</h4>
-                  <p className="text-gray-500 text-sm leading-relaxed">
-                    Mengelola ketersediaan kamar, riwayat tamu, dan layanan hospitality yang terintegrasi.
-                  </p>
-                </div>
-              </div>
-              <div className="flex gap-4">
-                <CheckCircle2 className="w-5 h-5 text-green-500 shrink-0 mt-0.5" />
-                <div>
-                  <h4 className="font-bold text-gray-800 text-sm mb-1">Sistem Informasi Keuangan (SIK-REP)</h4>
-                  <p className="text-gray-500 text-sm leading-relaxed">
-                    Memastikan pencatatan akuntansi, buku besar, dan laba-rugi berjalan secara real-time dan akurat.
-                  </p>
-                </div>
-              </div>
-              <div className="flex gap-4">
-                <CheckCircle2 className="w-5 h-5 text-green-500 shrink-0 mt-0.5" />
-                <div>
-                  <h4 className="font-bold text-gray-800 text-sm mb-1">Operasional Manajemen Gudang (OMG)</h4>
-                  <p className="text-gray-500 text-sm leading-relaxed">
-                    Mengelola rantai pasok (supply chain) suvenir kerajinan tangan lokal dan bahan baku unit bisnis.
-                  </p>
-                </div>
-              </div>
-            </div>
-
-            <div className="bg-blue-50 border border-blue-100 rounded-xl p-5 flex gap-4 items-center">
-              <Server className="w-6 h-6 text-blue-500 shrink-0" />
-              <p className="text-blue-800 text-sm font-medium leading-relaxed">
-                Sistem ini didukung oleh teknologi Cloud Serverless yang tangguh dan aman, serta dilengkapi fitur Progressive Web App (PWA) untuk memberikan pengalaman pengguna terbaik di berbagai perangkat.
-              </p>
-            </div>
-          </div>
-
-          {/* Right Column - Susunan Pengurus */}
-          <div className="lg:col-span-5 flex flex-col gap-6">
-            <div className="bg-white rounded-2xl border border-gray-200 shadow-sm p-6 md:p-8 flex-1 flex flex-col justify-between">
+      <BentoGrid>
+        {/* Profil yayasan */}
+        <Tile size="lg" rows={2} tone="primary">
+          <div className="flex h-full flex-col gap-4">
+            <div className="flex items-center gap-3">
+              <img src="/logo.jpg" alt="Logo REP" className="w-14 h-14 rounded-2xl object-contain bg-white border-2 border-papua-accent/60" />
               <div>
-                <div className="flex items-center gap-3 mb-6">
-                  <Users className="w-5 h-5 text-purple-600" />
-                  <h2 className="text-lg font-bold text-gray-800">Susunan Pengurus Yayasan</h2>
-                </div>
-                <p className="text-gray-600 text-sm mb-6">
-                  Sistem ini beroperasi di bawah naungan susunan organ Yayasan Rumah Etnik Papua:
-                </p>
-                <div className="space-y-4">
-                  <div className="flex items-center gap-4 p-4 rounded-xl border border-gray-100 bg-gray-50/50">
-                    <div className="w-12 h-12 rounded-full bg-purple-100 text-purple-600 flex items-center justify-center font-bold text-lg shrink-0">
-                      FB
-                    </div>
-                    <div>
-                      <h4 className="font-bold text-gray-800 text-sm">Fricky Mosche Burdam</h4>
-                      <p className="text-gray-500 text-sm">Ketua Pembina Yayasan</p>
-                    </div>
-                  </div>
-                  <div className="flex items-center gap-4 p-4 rounded-xl border border-gray-100 bg-gray-50/50">
-                    <div className="w-12 h-12 rounded-full bg-purple-100 text-purple-600 flex items-center justify-center font-bold text-lg shrink-0">
-                      MW
-                    </div>
-                    <div>
-                      <h4 className="font-bold text-gray-800 text-sm">Mitshi Wanma</h4>
-                      <p className="text-gray-500 text-sm">Ketua Pengurus / Pimpinan REP</p>
-                    </div>
-                  </div>
-                </div>
-              </div>
-
-              <div className="pt-6 mt-6 border-t border-gray-100 flex items-center justify-center text-xs text-gray-400 text-center">
-                Sistem Informasi Keuangan & Operasional Yayasan Rumah Etnik Papua
+                <p className="text-[11px] font-bold uppercase tracking-wider text-papua-accent">Yayasan</p>
+                <h2 className="text-xl font-bold leading-tight">Rumah Etnik Papua (REP)</h2>
               </div>
             </div>
+            <p className="text-sm text-white/85 leading-relaxed">
+              Kami didirikan dengan visi luhur untuk menjadi pusat wisata budaya dan edukasi Papua yang berkelanjutan, serta menjadi
+              motor penggerak pelestarian budaya dan pemberdayaan masyarakat asli Papua.
+            </p>
+            <p className="text-sm text-white/85 leading-relaxed">
+              Sebagai wujud nyata pelestarian adat istiadat, REP menghadirkan pengalaman autentik melalui berbagai fasilitas unggulan,
+              seperti wisata arsitektur rumah tradisional, Museum Budaya Mini, penyewaan pakaian adat, sajian kuliner khas di{" "}
+              <b className="text-papua-accent">Yaswar Cafe</b>, atraksi seni pertunjukan, hingga fasilitas akomodasi{" "}
+              <b className="text-papua-accent">Homestay</b> bernuansa etnik Papua.
+            </p>
           </div>
-        </div>
-      </div>
+        </Tile>
+
+        <Tile size="side" tone="accent">
+          <MapPin className="w-6 h-6 mb-3" />
+          <p className="text-[11px] font-bold uppercase tracking-wider opacity-75">Alamat</p>
+          <p className="font-bold leading-snug mt-1">Jalan Baru Aimas – Klamono Km. 21, Kabupaten Sorong, Papua Barat Daya</p>
+        </Tile>
+
+        <Tile size="side" tone="soft">
+          <TileHeader icon={Users} title="Susunan Pengurus" />
+          <ul className="space-y-2.5">
+            {PENGURUS.map((p) => (
+              <li key={p.nama} className="flex items-center gap-3">
+                <span className="grid place-items-center w-11 h-11 rounded-2xl bg-papua-primary text-papua-accent font-black text-sm shrink-0">
+                  {p.inisial}
+                </span>
+                <div className="min-w-0">
+                  <p className="text-sm font-bold">{p.nama}</p>
+                  <p className="text-xs text-papua-primary/60">{p.jabatan}</p>
+                </div>
+              </li>
+            ))}
+          </ul>
+        </Tile>
+
+        <Tile size="lg">
+          <TileHeader icon={Globe} title="Misi Digitalisasi" subtitle="Tata kelola yang efisien, transparan, dan profesional" />
+          <ul className="grid gap-3 md:grid-cols-3">
+            {EKOSISTEM.map((e) => (
+              <li key={e.judul} className="rounded-2xl bg-papua-primary/5 p-3.5">
+                <CheckCircle2 className="w-5 h-5 text-papua-green mb-2" />
+                <p className="text-sm font-bold leading-snug">{e.judul}</p>
+                <p className="text-xs text-papua-primary/65 mt-1 leading-relaxed">{e.isi}</p>
+              </li>
+            ))}
+          </ul>
+        </Tile>
+
+        <Tile size="xs" tone="green">
+          <Server className="w-6 h-6 mb-3" />
+          <p className="text-sm font-bold leading-snug">Cloud Serverless</p>
+          <p className="text-xs text-white/80 mt-1">Data aman tersimpan di cloud</p>
+        </Tile>
+        <Tile size="xs" tone="dark">
+          <Smartphone className="w-6 h-6 mb-3 text-papua-accent" />
+          <p className="text-sm font-bold leading-snug">Aplikasi HP (PWA)</p>
+          <p className="text-xs text-white/70 mt-1">Bisa dipasang di layar utama</p>
+        </Tile>
+
+        <Tile size="full" tone="soft" className="text-center">
+          <p className="text-xs text-papua-primary/60">Sistem Informasi Keuangan & Operasional Yayasan Rumah Etnik Papua</p>
+        </Tile>
+      </BentoGrid>
     </div>
   );
 }

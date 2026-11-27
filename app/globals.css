@@ -87,3 +87,34 @@ html {
   background-image: url("data:image/svg+xml,%3Csvg width='30' height='30' viewBox='0 0 30 30' xmlns='http://www.w3.org/2000/svg'%3E%3Cpath d='M15 0L30 15L15 30L0 15Z' fill='currentColor' fill-opacity='0.03'/%3E%3Cpath d='M15 10L20 15L15 20L10 15Z' fill='currentColor' fill-opacity='0.05'/%3E%3C/svg%3E");
   background-repeat: repeat;
 }
+/* Animasi lembar menu bawah (bottom sheet) */
+@keyframes sheet {
+  from { transform: translateY(100%); }
+  to { transform: translateY(0); }
+}
+
+@keyframes fade {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+/* Hilangkan highlight biru saat disentuh di HP */
+* {
+  -webkit-tap-highlight-color: transparent;
+}
+
+/* Input angka tanpa panah spinner (lebih rapi di HP) */
+input[type="number"]::-webkit-outer-spin-button,
+input[type="number"]::-webkit-inner-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+input[type="number"] {
+  -moz-appearance: textfield;
+}
+
+@media print {
+  main {
+    padding-bottom: 0 !important;
+  }
+}

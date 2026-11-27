@@ -2,6 +2,8 @@
 import { useState } from "react";
 import { collection, getDocs, writeBatch } from "firebase/firestore";
 import { db } from "@/lib/firebase";
+import { getDaftarTahun, NAMA_BULAN } from "@/lib/akuntansi";
+import { BentoGrid, Tile, TileHeader, PageHeader, StatusBanner, selectKelas } from "@/components/ui/Bento";
 import { hapusJurnalDoubleEntry } from "@/lib/firestore";
 import {
   Settings,
@@ -288,157 +290,93 @@ export default function PengaturanPage() {
   };
 
   return (
-    <div className="max-w-4xl mx-auto pb-12">
-      <div className="mb-8 border-b border-gray-200 pb-5">
-        <div className="flex items-center gap-3">
-          <Settings className="w-8 h-8 text-gray-700" />
-          <div>
-            <h1 className="text-2xl font-bold text-papua-primary">
-              Pengaturan Sistem
-            </h1>
-            <p className="text-gray-500 mt-1">
-              Manajemen konfigurasi tingkat lanjut SIK-REP.
-            </p>
-          </div>
-        </div>
-      </div>
+    <div className="max-w-7xl mx-auto">
+      <PageHeader title="Pengaturan Sistem" subtitle="Konfigurasi dan pengelolaan data tingkat lanjut" icon={Settings} />
 
-      {status.message && status.type === "success" && (
-        <div className="p-4 rounded-lg mb-6 flex items-center gap-3 bg-papua-green/10 border border-papua-green/30 text-papua-green">
-          <CheckCircle2 className="w-5 h-5 shrink-0" />
-          <span className="text-sm font-medium">{status.message}</span>
-        </div>
-      )}
+      {status.message && status.type === "success" && <StatusBanner status={status} />}
 
-      {/* DANGER ZONE SECTION */}
-      <div className="bg-white rounded-xl border-2 border-papua-red/20 shadow-sm overflow-hidden mb-8">
-        <div className="bg-papua-red/10 p-5 border-b border-papua-red/20 flex items-center gap-3">
-          <ShieldAlert className="w-6 h-6 text-papua-red" />
-          <h2 className="text-lg font-black text-papua-red uppercase tracking-wide">
-            Danger Zone (Zona Berbahaya)
-          </h2>
-        </div>
-
-        <div className="p-6 md:p-8 border-b border-gray-100">
-          <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-6">
-            <div className="max-w-xl">
-              <h3 className="text-base font-bold text-papua-primary mb-2">
-                Hapus Data Bulanan Tertentu
-              </h3>
-              <p className="text-sm text-gray-600 leading-relaxed mb-4">
-                Pilih bulan dan tahun beserta jenis data yang ingin dihapus. Tindakan ini akan menghapus semua data transaksi pada bulan tersebut tanpa mengganggu bulan lainnya.
-              </p>
-              
-              <div className="flex items-center gap-3 mb-4">
-                <Calendar className="w-5 h-5 text-gray-400" />
-                <select
-                  value={bulanHapus}
-                  onChange={(e) => setBulanHapus(Number(e.target.value))}
-                  className="border border-gray-300 rounded-md px-3 py-2 text-sm bg-white outline-none focus:ring-2 focus:ring-papua-red"
-                >
-                  {[
-                    "Januari", "Februari", "Maret", "April", "Mei", "Juni",
-                    "Juli", "Agustus", "September", "Oktober", "November", "Desember",
-                  ].map((nama, idx) => (
-                    <option key={idx} value={idx + 1}>{nama}</option>
-                  ))}
-                </select>
-                <select
-                  value={tahunHapus}
-                  onChange={(e) => setTahunHapus(Number(e.target.value))}
-                  className="border border-gray-300 rounded-md px-3 py-2 text-sm bg-white outline-none focus:ring-2 focus:ring-papua-red"
-                >
-                  {[2024, 2025, 2026, 2027].map((thn) => (
-                    <option key={thn} value={thn}>{thn}</option>
-                  ))}
-                </select>
-              </div>
-
-              <div className="flex flex-col gap-3 text-sm font-medium text-gray-700">
-                <label className="flex items-center gap-2 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={hapusJurnal}
-                    onChange={(e) => setHapusJurnal(e.target.checked)}
-                    className="w-4 h-4 text-papua-red rounded focus:ring-papua-red"
-                  />
-                  Buku Besar & Laporan Keuangan (Jurnal Umum)
-                </label>
-                <label className="flex items-center gap-2 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={hapusGaji}
-                    onChange={(e) => setHapusGaji(e.target.checked)}
-                    className="w-4 h-4 text-papua-red rounded focus:ring-papua-red"
-                  />
-                  Rekapan & Slip Gaji Bulanan
-                </label>
-              </div>
+      <BentoGrid>
+        <Tile size="full" tone="red">
+          <div className="flex items-center gap-3">
+            <span className="grid place-items-center w-11 h-11 rounded-2xl bg-white/15 shrink-0">
+              <ShieldAlert className="w-6 h-6" />
+            </span>
+            <div>
+              <p className="font-extrabold text-lg leading-tight">Zona Berbahaya</p>
+              <p className="text-sm text-white/80">Semua tindakan di bawah menghapus data secara permanen dan meminta kalimat konfirmasi.</p>
             </div>
-
-            <button
-              onClick={handleOpenBulanModal}
-              className="shrink-0 flex items-center gap-2 bg-white border-2 border-papua-red text-papua-red hover:bg-papua-red hover:text-white px-5 py-3 rounded-lg text-sm font-bold transition-all shadow-sm"
-            >
-              <Trash2 className="w-5 h-5" /> Hapus Data Bulanan
-            </button>
           </div>
-        </div>
+        </Tile>
 
-        <div className="p-6 md:p-8 border-b border-gray-100">
-          <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-6">
-            <div className="max-w-xl">
-              <h3 className="text-base font-bold text-papua-primary mb-2">
-                Hapus Data Buku Induk Karyawan
-              </h3>
-              <p className="text-sm text-gray-600 leading-relaxed">
-                Tindakan ini akan mengosongkan seluruh daftar karyawan pada sistem secara
-                permanen. Data karyawan yang dihapus tidak dapat dipulihkan. Pastikan Anda sudah tidak membutuhkan data tersebut.
-              </p>
-            </div>
-
-            <button
-              onClick={handleOpenKaryawanModal}
-              className="shrink-0 flex items-center gap-2 bg-white border-2 border-papua-red text-papua-red hover:bg-papua-red hover:text-white px-5 py-3 rounded-lg text-sm font-bold transition-all shadow-sm"
-            >
-              <Trash2 className="w-5 h-5" /> Hapus Data Karyawan
-            </button>
+        {/* HAPUS DATA BULANAN */}
+        <Tile size="md" rows={2} className="border-papua-red/25">
+          <TileHeader icon={Calendar} title="Hapus Data Bulanan" subtitle="Hanya bulan terpilih, bulan lain aman" />
+          <div className="grid grid-cols-2 gap-2 mb-4">
+            <select value={bulanHapus} onChange={(e) => setBulanHapus(Number(e.target.value))} className={selectKelas} aria-label="Bulan">
+              {NAMA_BULAN.map((nama, idx) => (
+                <option key={nama} value={idx + 1}>{nama}</option>
+              ))}
+            </select>
+            <select value={tahunHapus} onChange={(e) => setTahunHapus(Number(e.target.value))} className={selectKelas} aria-label="Tahun">
+              {getDaftarTahun(tahunHapus).map((thn) => (
+                <option key={thn} value={thn}>{thn}</option>
+              ))}
+            </select>
           </div>
-        </div>
-
-        <div className="p-6 md:p-8">
-          <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-6">
-            <div className="max-w-xl">
-              <h3 className="text-base font-bold text-papua-primary mb-2">
-                Hapus Seluruh Data Sistem (Hard Reset)
-              </h3>
-              <p className="text-sm text-gray-600 leading-relaxed">
-                Tindakan ini akan mengosongkan seluruh basis data secara
-                permanen. Semua data dari{" "}
-                <strong>
-                  Jurnal Umum, Buku Induk Karyawan, Catatan Panjar, dan Rekapan
-                  Gaji Bulanan
-                </strong>{" "}
-                (termasuk data unit Yaswar Cafe, Homestay, dll) akan lenyap dan
-                tidak dapat dipulihkan. Gunakan hanya jika Anda ingin mereset
-                sistem ke kondisi awal (pabrik).
-              </p>
-            </div>
-
-            <button
-              onClick={handleOpenModal}
-              className="shrink-0 flex items-center gap-2 bg-white border-2 border-papua-red text-papua-red hover:bg-papua-red hover:text-white px-5 py-3 rounded-lg text-sm font-bold transition-all shadow-sm"
-            >
-              <Trash2 className="w-5 h-5" /> Hard Reset Sistem
-            </button>
+          <div className="space-y-2 mb-4">
+            {[
+              { label: "Jurnal Umum (Buku Besar & Laporan)", checked: hapusJurnal, set: setHapusJurnal },
+              { label: "Rekapan & Slip Gaji Bulanan", checked: hapusGaji, set: setHapusGaji },
+            ].map((o) => (
+              <label key={o.label} className="flex items-center gap-3 p-3 rounded-2xl border border-papua-primary/10 bg-[#F5EFE6] cursor-pointer text-sm font-semibold">
+                <input type="checkbox" checked={o.checked} onChange={(e) => o.set(e.target.checked)} className="w-5 h-5 accent-papua-red" />
+                {o.label}
+              </label>
+            ))}
           </div>
-        </div>
-      </div>
+          <p className="text-xs text-papua-primary/60 mb-4">Jurnal yang dihapus ikut dibalik saldonya agar laporan tetap benar.</p>
+          <button
+            onClick={handleOpenBulanModal}
+            className="w-full flex items-center justify-center gap-2 rounded-2xl border-2 border-papua-red text-papua-red hover:bg-papua-red hover:text-white py-3 text-sm font-bold transition-colors"
+          >
+            <Trash2 className="w-5 h-5" /> Hapus Data Bulanan
+          </button>
+        </Tile>
+
+        {/* HAPUS KARYAWAN */}
+        <Tile size="md" tone="redSoft">
+          <TileHeader icon={AlertTriangle} title="Hapus Buku Induk Karyawan" subtitle="Seluruh daftar karyawan" />
+          <p className="text-sm opacity-80 leading-relaxed mb-4">
+            Mengosongkan seluruh data karyawan secara permanen dan tidak dapat dipulihkan.
+          </p>
+          <button
+            onClick={handleOpenKaryawanModal}
+            className="w-full flex items-center justify-center gap-2 rounded-2xl bg-white border-2 border-papua-red text-papua-red hover:bg-papua-red hover:text-white py-3 text-sm font-bold transition-colors"
+          >
+            <Trash2 className="w-5 h-5" /> Hapus Data Karyawan
+          </button>
+        </Tile>
+
+        {/* HARD RESET */}
+        <Tile size="md" tone="dark">
+          <TileHeader icon={ShieldAlert} title="Hard Reset Sistem" subtitle="Kembali ke kondisi awal" />
+          <p className="text-sm text-white/80 leading-relaxed mb-4">
+            Menghapus <b>Jurnal Umum, Buku Induk Karyawan, Catatan Panjar, dan Rekapan Gaji</b> (termasuk data semua unit usaha) lalu
+            mengembalikan saldo akun ke nol.
+          </p>
+          <button
+            onClick={handleOpenModal}
+            className="w-full flex items-center justify-center gap-2 rounded-2xl bg-papua-red hover:bg-papua-red-dark text-white py-3 text-sm font-bold transition-colors"
+          >
+            <Trash2 className="w-5 h-5" /> Hard Reset Sistem
+          </button>
+        </Tile>
+      </BentoGrid>
 
       {/* MODAL KONFIRMASI HAPUS BULANAN */}
       {isBulanModalOpen && (
-        <div className="fixed inset-0 bg-black/70 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl shadow-2xl w-full max-w-lg overflow-hidden transform transition-all">
+        <div className="fixed inset-0 bg-black/70 backdrop-blur-sm z-[80] flex items-end sm:items-center justify-center p-0 sm:p-4">
+          <div className="bg-white rounded-t-3xl sm:rounded-2xl shadow-2xl w-full max-w-lg overflow-hidden max-h-[92vh] overflow-y-auto transform transition-all pb-[env(safe-area-inset-bottom)] sm:pb-0">
             <div className="bg-papua-red p-6 flex flex-col items-center text-center relative">
               <button
                 onClick={() => setIsBulanModalOpen(false)}
@@ -509,8 +447,8 @@ export default function PengaturanPage() {
 
       {/* MODAL KONFIRMASI KEAMANAN LAPIS GANDA */}
       {isModalOpen && (
-        <div className="fixed inset-0 bg-black/70 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl shadow-2xl w-full max-w-lg overflow-hidden transform transition-all">
+        <div className="fixed inset-0 bg-black/70 backdrop-blur-sm z-[80] flex items-end sm:items-center justify-center p-0 sm:p-4">
+          <div className="bg-white rounded-t-3xl sm:rounded-2xl shadow-2xl w-full max-w-lg overflow-hidden max-h-[92vh] overflow-y-auto transform transition-all pb-[env(safe-area-inset-bottom)] sm:pb-0">
             <div className="bg-papua-red p-6 flex flex-col items-center text-center relative">
               <button
                 onClick={() => setIsModalOpen(false)}
@@ -591,8 +529,8 @@ export default function PengaturanPage() {
 
       {/* MODAL KONFIRMASI HAPUS KARYAWAN */}
       {isKaryawanModalOpen && (
-        <div className="fixed inset-0 bg-black/70 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl shadow-2xl w-full max-w-lg overflow-hidden transform transition-all">
+        <div className="fixed inset-0 bg-black/70 backdrop-blur-sm z-[80] flex items-end sm:items-center justify-center p-0 sm:p-4">
+          <div className="bg-white rounded-t-3xl sm:rounded-2xl shadow-2xl w-full max-w-lg overflow-hidden max-h-[92vh] overflow-y-auto transform transition-all pb-[env(safe-area-inset-bottom)] sm:pb-0">
             <div className="bg-papua-red p-6 flex flex-col items-center text-center relative">
               <button
                 onClick={() => setIsKaryawanModalOpen(false)}

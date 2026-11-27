@@ -24,6 +24,7 @@ export const viewport = {
   width: "device-width",
   initialScale: 1,
   maximumScale: 1,
+  viewportFit: "cover", // agar safe-area (notch & bilah gestur) terbaca di HP
 };
 
 export default function RootLayout({ children }) {
@@ -32,7 +33,7 @@ export default function RootLayout({ children }) {
       <head>
         <link rel="manifest" href="/manifest.json" />
         <meta name="theme-color" content="#4E342E" />
-        <link rel="apple-touch-icon" href="/icons/icon-192x192.png" />
+        <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
       </head>
       <body className="bg-papua-bg text-papua-primary font-sans antialiased">
         <ClientLayout>{children}</ClientLayout>

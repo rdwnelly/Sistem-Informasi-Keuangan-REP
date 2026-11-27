@@ -17,90 +17,69 @@ import {
 } from "firebase/firestore";
 import {
   Save,
-  AlertCircle,
-  CheckCircle2,
   Database,
+  Scale,
   Trash2,
   RefreshCw,
   Wallet,
   BookOpen,
+  ArrowLeftRight,
+  Zap,
+  User,
 } from "lucide-react";
+import {
+  KATEGORI_AKUN,
+  buatIdAkun,
+  efekMutasi,
+  formatRupiah,
+  formatTanggal,
+  tanggalHariIni,
+} from "@/lib/akuntansi";
+import {
+  BentoGrid,
+  Tile,
+  TileHeader,
+  StatTile,
+  PageHeader,
+  ActionChip,
+  Segmented,
+  Field,
+  EmptyState,
+  StatusBanner,
+  inputKelas,
+} from "@/components/ui/Bento";
 
-const KATEGORI_AKUN = [
-  {
-    tipe: "Aset",
-    akun: [
-      "KAS",
-      "INVESTASI",
-      "PERSEDIAAN TOKO",
-    ],
-  },
-  {
-    tipe: "Piutang",
-    akun: [
-      "PIUTANG Christian Wanma",
-      "PIUTANG Mitshi Wanma",
-      "PIUTANG Nikel Wanma",
-      "PIUTANG Rose Mayor",
-      "PIUTANG USAHA",
-      "PIUTANG LAIN-LAIN",
-    ],
-  },
-  {
-    tipe: "Hutang",
-    akun: [
-      "Hutang Dagang Jayapura",
-      "Hutang Bank BRI",
-      "Hutang Mandiri",
-      "Hutang Rahmad Husain",
-      "Hutang Tanah Abraham Fricky",
-    ],
-  },
-  { tipe: "Modal", akun: ["Modal Pemilik", "PRIVE"] },
-  {
-    tipe: "Pendapatan",
-    akun: [
-      "Pendapatan Kostum Masuk",
-      "Pendapatan Toko Sovenir",
-      "Pendapatan Yaswar Cafe",
-      "Pendapatan Kios",
-      "Pendapatan Jasa Fotografer",
-    ],
-  },
-  {
-    tipe: "Biaya",
-    akun: [
-      "Biaya Cafe",
-      "Biaya Perlengkapan",
-      "Biaya Kios",
-      "Biaya Toko",
-      "Biaya Transportasi",
-      "Biaya Reparasi",
-      "Biaya Gaji Karyawan",
-      "Biaya Listrik",
-      "Biaya Tenaga Langsung",
-      "Biaya Driver",
-      "Biaya Wifi",
-      "Biaya Makan Karyawan",
-      "Biaya Kostum",
-      "Biaya Kebersihan",
-      "Biaya Lain-lain",
-    ],
-  },
+// Template transaksi yang paling sering dipakai (mengisi akun debit & kredit otomatis)
+const TEMPLATE_TRANSAKSI = [
+  { label: "Penjualan Yaswar Cafe", debit: "KAS", kredit: "Pendapatan Yaswar Cafe", ket: "Penjualan Yaswar Cafe" },
+  { label: "Penjualan Toko Sovenir", debit: "KAS", kredit: "Pendapatan Toko Sovenir", ket: "Penjualan Toko Sovenir" },
+  { label: "Sewa Kostum", debit: "KAS", kredit: "Pendapatan Kostum Masuk", ket: "Pendapatan sewa kostum" },
+  { label: "Pendapatan Kios", debit: "KAS", kredit: "Pendapatan Kios", ket: "Penjualan Kios" },
+  { label: "Jasa Fotografer", debit: "KAS", kredit: "Pendapatan Jasa Fotografer", ket: "Pendapatan jasa fotografer" },
+  { label: "Belanja Cafe", debit: "Biaya Cafe", kredit: "KAS", ket: "Belanja kebutuhan Yaswar Cafe" },
+  { label: "Bayar Listrik", debit: "Biaya Listrik", kredit: "KAS", ket: "Pembayaran listrik" },
+  { label: "Bayar Wifi", debit: "Biaya Wifi", kredit: "KAS", ket: "Pembayaran wifi" },
+  { label: "Transportasi", debit: "Biaya Transportasi", kredit: "KAS", ket: "Biaya transportasi" },
+  { label: "Prive", debit: "PRIVE", kredit: "KAS", ket: "Pengambilan prive" },
+  { label: "Catat Aset Tetap Awal", debit: "BANGUNAN", kredit: "Modal Pemilik", ket: "Pengakuan nilai aset tetap per saldo awal" },
+  { label: "Beli Aset Tetap", debit: "PERALATAN & INVENTARIS", kredit: "KAS", ket: "Pembelian aset tetap" },
 ];
 
-const buatIdAkun = (nama) =>
-  nama
-    .toLowerCase()
-    .replace(/[^a-z0-9]/g, "_")
-    .replace(/_+/g, "_")
-    .replace(/^_|_$/g, "");
+const TIPE_PER_AKUN = Object.fromEntries(
+  KATEGORI_AKUN.flatMap((k) => k.akun.map((nama) => [nama, k.tipe])),
+);
+
+const LABEL_SUMBER = {
+  panjar: { teks: "PANJAR", kelas: "bg-amber-100 text-amber-700" },
+  gaji: { teks: "GAJI", kelas: "bg-emerald-100 text-emerald-700" },
+  pos: { teks: "KASIR", kelas: "bg-sky-100 text-sky-700" },
+};
 
 export default function JurnalUmumPage() {
   const [activeTab, setActiveTab] = useState("transaksi");
 
   const [formData, setFormData] = useState({
-    tanggal: new Date().toISOString().split("T")[0],
+    tanggal: tanggalHariIni(),
     keterangan: "",
     akunDebit: "",
     akunKredit: "",
@@ -108,7 +87,7 @@ export default function JurnalUmumPage() {
   });
 
   const [formSaldoAwal, setFormSaldoAwal] = useState({
-    tanggal: new Date().toISOString().split("T")[0],
+    tanggal: tanggalHariIni(),
     akunId: buatIdAkun("KAS"), // Default KAS
     jenis: "debit",
     nominal: "",
@@ -146,6 +125,14 @@ export default function JurnalUmumPage() {
 
   useEffect(() => {
     fetchRiwayat();
+    // Template bisa dibuka langsung dari halaman lain, mis. /jurnal?template=Catat%20Aset%20Tetap%20Awal
+    try {
+      const nama = new URLSearchParams(window.location.search).get("template");
+      const tpl = TEMPLATE_TRANSAKSI.find((t) => t.label === nama);
+      if (tpl) {
+        setFormData((prev) => ({ ...prev, akunDebit: buatIdAkun(tpl.debit), akunKredit: buatIdAkun(tpl.kredit), keterangan: tpl.ket }));
+      }
+    } catch {}
   }, []);
 
   const handleTransaksiChange = (e) =>
@@ -161,6 +148,10 @@ export default function JurnalUmumPage() {
         message: "Akun Debit dan Kredit tidak boleh sama!",
         loading: false,
       });
+      return;
+    }
+    if (!(Number(formData.nominal) > 0)) {
+      setStatus({ type: "error", message: "Nominal harus lebih besar dari 0.", loading: false });
       return;
     }
 
@@ -184,6 +175,33 @@ export default function JurnalUmumPage() {
       setStatus({ type: "error", message: res.message, loading: false });
     }
   };
+
+  const terapkanTemplate = (tpl) => {
+    setFormData((prev) => ({
+      ...prev,
+      akunDebit: buatIdAkun(tpl.debit),
+      akunKredit: buatIdAkun(tpl.kredit),
+      keterangan: prev.keterangan || tpl.ket,
+    }));
+    setStatus({ type: "", message: "", loading: false });
+  };
+
+  const tukarDebitKredit = () =>
+    setFormData((prev) => ({ ...prev, akunDebit: prev.akunKredit, akunKredit: prev.akunDebit }));
+
+  // Pratinjau efek transaksi terhadap saldo kedua akun (membantu pengguna non-akuntan)
+  const namaDariId = (id) =>
+    KATEGORI_AKUN.flatMap((k) => k.akun).find((n) => buatIdAkun(n) === id);
+  const pratinjauEfek = (() => {
+    const nominal = Number(formData.nominal) || 0;
+    const dNama = namaDariId(formData.akunDebit);
+    const kNama = namaDariId(formData.akunKredit);
+    if (!dNama || !kNama || nominal <= 0 || dNama === kNama) return null;
+    return [
+      { nama: dNama, posisi: "Debit", efek: efekMutasi(TIPE_PER_AKUN[dNama], dNama, "debit", nominal) },
+      { nama: kNama, posisi: "Kredit", efek: efekMutasi(TIPE_PER_AKUN[kNama], kNama, "kredit", nominal) },
+    ];
+  })();
 
   const handleSaldoAwalChange = (e) =>
     setFormSaldoAwal({ ...formSaldoAwal, [e.target.name]: e.target.value });
@@ -214,8 +232,15 @@ export default function JurnalUmumPage() {
   };
 
   const handleDelete = async (id, keterangan) => {
+    const trx = riwayat.find((r) => r.id === id);
+    const catatanTautan =
+      trx?.sumber === "gaji"
+        ? "\n\nJurnal ini berasal dari posting gaji. Status posting pada Rekapan Gaji akan dilepas."
+        : trx?.sumber === "panjar"
+          ? "\n\nJurnal ini berasal dari Catatan Panjar. Data panjar tetap ada, hanya tautan jurnalnya yang dilepas."
+          : "";
     const konfirmasi = window.confirm(
-      `Apakah Anda yakin ingin membatalkan transaksi "${keterangan}"? Saldo akun akan dikembalikan.`,
+      `Apakah Anda yakin ingin membatalkan transaksi "${keterangan}"? Saldo akun akan dikembalikan.${catatanTautan}`,
     );
     if (!konfirmasi) return;
 
@@ -225,8 +250,6 @@ export default function JurnalUmumPage() {
       loading: true,
     });
 
-    // Fungsi hapusJurnalDoubleEntry sebelumnya juga harus disesuaikan di backend jika ingin membatalkan single-entry dengan sempurna,
-    // namun untuk saat ini kita memanggil fungsi yang sama.
     const res = await hapusJurnalDoubleEntry(id);
 
     if (res.success) {
@@ -273,388 +296,314 @@ export default function JurnalUmumPage() {
     }
   };
 
-  const formatRupiah = (angka) =>
-    new Intl.NumberFormat("id-ID", {
-      style: "currency",
-      currency: "IDR",
-      minimumFractionDigits: 0,
-    }).format(angka);
-  const formatTanggal = (tgl) =>
-    new Date(tgl).toLocaleDateString("id-ID", {
-      day: "numeric",
-      month: "short",
-      year: "numeric",
-    });
+
+  const opsiAkun = KATEGORI_AKUN.map((kategori) => (
+    <optgroup key={kategori.label || kategori.tipe} label={kategori.label || kategori.tipe}>
+      {kategori.akun.map((nama) => (
+        <option key={nama} value={buatIdAkun(nama)}>
+          {nama}
+        </option>
+      ))}
+    </optgroup>
+  ));
+
+  const hariIni = tanggalHariIni();
+  const transaksiHariIni = riwayat.filter((r) => r.tanggal === hariIni);
 
   return (
-    <div className="max-w-5xl mx-auto pb-12">
-      <div className="flex flex-col sm:flex-row justify-between items-start sm:items-end mb-8 gap-4">
-        <div>
-          <h1 className="text-2xl font-bold text-papua-primary">
-            Jurnal Umum & Saldo
-          </h1>
-          <p className="text-gray-500 mt-1">
-            Pusat pencatatan transaksi dan inisialisasi kas Yayasan REP.
-          </p>
-        </div>
-        <button
-          onClick={handleSetupDatabase}
-          className="flex items-center gap-2 bg-gray-100 hover:bg-gray-200 text-gray-700 px-4 py-2 rounded-lg text-sm font-medium transition-colors border border-gray-300"
-        >
-          <Database className="w-4 h-4" /> Setup Akun
-        </button>
-      </div>
+    <div className="max-w-7xl mx-auto">
+      <PageHeader
+        title="Jurnal Umum"
+        subtitle="Catat transaksi harian dan saldo awal Yayasan REP"
+        icon={BookOpen}
+        actions={
+          <>
+            <ActionChip icon={RefreshCw} onClick={fetchRiwayat} disabled={loadingRiwayat}>
+              Muat Ulang
+            </ActionChip>
+            <ActionChip icon={Database} onClick={handleSetupDatabase}>
+              Setup Akun
+            </ActionChip>
+          </>
+        }
+      />
 
-      {status.message && (
-        <div
-          className={`p-4 rounded-lg mb-6 flex items-start gap-3 border ${status.type === "error" ? "bg-papua-red/10 border-papua-red/30 text-papua-red" : status.type === "success" ? "bg-papua-green/10 border-papua-green/30 text-papua-green" : "bg-papua-accent/10 border-papua-accent/20 text-papua-primary"}`}
-        >
-          {status.type === "error" ? (
-            <AlertCircle className="w-5 h-5 shrink-0" />
-          ) : (
-            <CheckCircle2 className="w-5 h-5 shrink-0" />
-          )}
-          <p className="text-sm font-medium">{status.message}</p>
-        </div>
-      )}
+      <StatusBanner status={status} onClose={status.loading ? undefined : () => setStatus({ type: "", message: "", loading: false })} />
 
-      {/* NAVIGASI TAB */}
-      <div className="flex space-x-1 bg-gray-100 p-1 rounded-xl mb-6 max-w-md">
-        <button
-          onClick={() => setActiveTab("transaksi")}
-          className={`flex-1 flex items-center justify-center gap-2 py-2.5 text-sm font-bold rounded-lg transition-all ${activeTab === "transaksi" ? "bg-white text-papua-primary shadow-sm" : "text-gray-500 hover:text-gray-700"}`}
-        >
-          <BookOpen className="w-4 h-4" /> Transaksi Rutin
-        </button>
-        <button
-          onClick={() => setActiveTab("saldo_awal")}
-          className={`flex-1 flex items-center justify-center gap-2 py-2.5 text-sm font-bold rounded-lg transition-all ${activeTab === "saldo_awal" ? "bg-white text-papua-primary shadow-sm" : "text-gray-500 hover:text-gray-700"}`}
-        >
-          <Wallet className="w-4 h-4" /> Input Saldo Awal
-        </button>
-      </div>
+      <Segmented
+        className="mb-4 w-full md:w-auto [&>button]:flex-1 md:[&>button]:flex-none"
+        value={activeTab}
+        onChange={setActiveTab}
+        options={[
+          { value: "transaksi", label: "Transaksi Rutin" },
+          { value: "saldo_awal", label: "Input Saldo Awal" },
+        ]}
+      />
 
-      {/* FORM: INPUT SALDO AWAL (SINGLE ENTRY) */}
-      {activeTab === "saldo_awal" && (
-        <div className="bg-gradient-to-br from-indigo-50 to-white rounded-xl border border-indigo-100 shadow-sm p-6 mb-8">
-          <div className="mb-6">
-            <h2 className="text-lg font-bold text-papua-primary flex items-center gap-2">
-              <Wallet className="w-5 h-5 text-indigo-600" /> Pengisian Saldo
-              Awal (Single-Entry)
-            </h2>
-            <p className="text-sm text-gray-500 mt-1">
-              Masukkan nominal langsung ke dalam akun tanpa memengaruhi akun
-              penyeimbang.
+      <BentoGrid>
+        {/* ===================== FORM TRANSAKSI RUTIN ===================== */}
+        {activeTab === "transaksi" && (
+          <Tile size="lg" rows={3}>
+            <TileHeader icon={BookOpen} title="Transaksi Rutin" subtitle="Double-entry: satu akun debit, satu akun kredit" />
+
+            <p className="text-[11px] font-bold uppercase tracking-wider text-papua-primary/60 mb-2 flex items-center gap-1.5">
+              <Zap className="w-3.5 h-3.5 text-papua-accent-dark" /> Template Cepat
             </p>
-          </div>
+            <div className="-mx-4 px-4 md:mx-0 md:px-0 flex gap-2 overflow-x-auto scrollbar-hide md:flex-wrap mb-5">
+              {TEMPLATE_TRANSAKSI.map((tpl) => {
+                const aktif =
+                  formData.akunDebit === buatIdAkun(tpl.debit) && formData.akunKredit === buatIdAkun(tpl.kredit);
+                return (
+                  <button
+                    key={tpl.label}
+                    type="button"
+                    onClick={() => terapkanTemplate(tpl)}
+                    className={`shrink-0 px-3.5 py-2 rounded-full text-xs font-bold border transition-colors ${aktif ? "bg-papua-primary text-white border-papua-primary" : "bg-[#F5EFE6] text-papua-primary border-papua-primary/10 hover:border-papua-primary/40"}`}
+                  >
+                    {tpl.label}
+                  </button>
+                );
+              })}
+            </div>
 
-          <form onSubmit={handleSaldoAwalSubmit} className="space-y-6">
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-              <div className="space-y-2">
-                <label className="text-sm font-semibold text-gray-700">
-                  Tanggal
-                </label>
-                <input
-                  type="date"
-                  name="tanggal"
-                  required
-                  value={formSaldoAwal.tanggal}
-                  onChange={handleSaldoAwalChange}
-                  className="w-full border border-gray-300 rounded-lg px-4 py-2.5 focus:ring-2 focus:ring-indigo-500 outline-none text-sm"
-                />
-              </div>
-
-              <div className="space-y-2">
-                <label className="text-sm font-semibold text-gray-700">
-                  Pilih Akun
-                </label>
-                <select
-                  name="akunId"
-                  required
-                  value={formSaldoAwal.akunId}
-                  onChange={handleSaldoAwalChange}
-                  className="w-full border border-gray-300 rounded-lg px-4 py-2.5 focus:ring-2 focus:ring-indigo-500 outline-none text-sm bg-white"
+            <form onSubmit={handleTransaksiSubmit} className="space-y-4">
+              <div className="grid grid-cols-2 gap-3">
+                <Field label="Tanggal" className="col-span-2 sm:col-span-1">
+                  <input type="date" name="tanggal" required value={formData.tanggal} onChange={handleTransaksiChange} className={inputKelas} />
+                </Field>
+                <Field
+                  label="Nominal (Rp)"
+                  className="col-span-2 sm:col-span-1"
+                  hint={Number(formData.nominal) > 0 ? formatRupiah(formData.nominal) : undefined}
                 >
-                  {KATEGORI_AKUN.map((kategori, idx) => (
-                    <optgroup key={idx} label={kategori.tipe}>
-                      {kategori.akun.map((nama) => (
-                        <option key={nama} value={buatIdAkun(nama)}>
-                          {nama}
-                        </option>
-                      ))}
-                    </optgroup>
-                  ))}
-                </select>
+                  <input
+                    type="number"
+                    inputMode="numeric"
+                    name="nominal"
+                    min="1"
+                    required
+                    placeholder="150000"
+                    value={formData.nominal}
+                    onChange={handleTransaksiChange}
+                    className={`${inputKelas} text-lg font-bold`}
+                  />
+                </Field>
+                <Field label="Keterangan" className="col-span-2">
+                  <input
+                    type="text"
+                    name="keterangan"
+                    required
+                    placeholder="Contoh: Pembelian bahan baku Yaswar Cafe"
+                    value={formData.keterangan}
+                    onChange={handleTransaksiChange}
+                    className={inputKelas}
+                  />
+                </Field>
               </div>
 
-              <div className="space-y-2">
-                <label className="text-sm font-semibold text-gray-700">
-                  Posisi Saldo
-                </label>
-                <div className="grid grid-cols-2 gap-3">
-                  <label
-                    className={`flex items-center justify-center gap-2 py-2.5 border rounded-lg cursor-pointer transition-colors ${formSaldoAwal.jenis === "debit" ? "bg-indigo-600 border-indigo-600 text-white font-bold" : "bg-white text-gray-600 hover:bg-gray-50"}`}
-                  >
-                    <input
-                      type="radio"
-                      name="jenis"
-                      value="debit"
-                      checked={formSaldoAwal.jenis === "debit"}
-                      onChange={handleSaldoAwalChange}
-                      className="hidden"
-                    />
-                    DEBIT
-                  </label>
-                  <label
-                    className={`flex items-center justify-center gap-2 py-2.5 border rounded-lg cursor-pointer transition-colors ${formSaldoAwal.jenis === "kredit" ? "bg-indigo-600 border-indigo-600 text-white font-bold" : "bg-white text-gray-600 hover:bg-gray-50"}`}
-                  >
-                    <input
-                      type="radio"
-                      name="jenis"
-                      value="kredit"
-                      checked={formSaldoAwal.jenis === "kredit"}
-                      onChange={handleSaldoAwalChange}
-                      className="hidden"
-                    />
-                    KREDIT
-                  </label>
+              <div className="grid grid-cols-[1fr_auto] sm:grid-cols-[1fr_auto_1fr] items-end gap-2">
+                <Field label="Akun Debit" className="col-span-1">
+                  <select name="akunDebit" required value={formData.akunDebit} onChange={handleTransaksiChange} className={inputKelas}>
+                    <option value="">Pilih akun debit</option>
+                    {opsiAkun}
+                  </select>
+                </Field>
+                <button
+                  type="button"
+                  onClick={tukarDebitKredit}
+                  disabled={!formData.akunDebit && !formData.akunKredit}
+                  className="mb-0.5 grid place-items-center w-12 h-12 rounded-2xl bg-[#F5EFE6] border border-papua-primary/10 text-papua-primary disabled:opacity-40 row-span-2 sm:row-span-1"
+                  title="Tukar debit dan kredit"
+                  aria-label="Tukar debit dan kredit"
+                >
+                  <ArrowLeftRight className="w-5 h-5 rotate-90 sm:rotate-0" />
+                </button>
+                <Field label="Akun Kredit" className="col-span-1">
+                  <select name="akunKredit" required value={formData.akunKredit} onChange={handleTransaksiChange} className={inputKelas}>
+                    <option value="">Pilih akun kredit</option>
+                    {opsiAkun}
+                  </select>
+                </Field>
+              </div>
+
+              {pratinjauEfek && (
+                <div className="rounded-2xl bg-papua-accent/15 border border-papua-accent/40 p-3.5 text-sm">
+                  <p className="font-bold mb-2">Efek transaksi ini</p>
+                  <ul className="space-y-1.5">
+                    {pratinjauEfek.map((e) => (
+                      <li key={e.posisi} className="flex flex-wrap justify-between gap-x-3 gap-y-0.5">
+                        <span className="text-papua-primary/80">
+                          <b>{e.posisi}</b> · {e.nama}
+                        </span>
+                        <span className={`font-bold ${e.efek >= 0 ? "text-papua-green" : "text-papua-red"}`}>
+                          {e.efek >= 0 ? "▲ bertambah" : "▼ berkurang"} {formatRupiah(Math.abs(e.efek))}
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
                 </div>
-              </div>
+              )}
 
-              <div className="space-y-2">
-                <label className="text-sm font-semibold text-gray-700">
-                  Nominal (Rp)
-                </label>
-                <input
-                  type="number"
-                  name="nominal"
-                  min="1"
-                  required
-                  placeholder="Contoh: 5000000"
-                  value={formSaldoAwal.nominal}
-                  onChange={handleSaldoAwalChange}
-                  className="w-full border border-gray-300 rounded-lg px-4 py-2.5 focus:ring-2 focus:ring-indigo-500 outline-none text-sm"
-                />
-              </div>
-
-              <div className="md:col-span-2 space-y-2">
-                <label className="text-sm font-semibold text-gray-700">
-                  Keterangan Catatan
-                </label>
-                <input
-                  type="text"
-                  name="keterangan"
-                  required
-                  value={formSaldoAwal.keterangan}
-                  onChange={handleSaldoAwalChange}
-                  className="w-full border border-gray-300 rounded-lg px-4 py-2.5 focus:ring-2 focus:ring-indigo-500 outline-none text-sm"
-                />
-              </div>
-            </div>
-
-            <div className="pt-4 border-t border-gray-200 flex justify-end">
               <button
                 type="submit"
                 disabled={status.loading}
-                className="flex items-center gap-2 bg-indigo-600 hover:bg-indigo-700 text-white px-6 py-2.5 rounded-lg text-sm font-bold transition-colors shadow-sm disabled:opacity-50"
+                className="w-full flex items-center justify-center gap-2 rounded-2xl bg-papua-primary hover:bg-papua-primary-light text-white py-3.5 text-base font-bold shadow-sm disabled:opacity-50"
               >
-                <Save className="w-4 h-4" />{" "}
-                {status.loading ? "Memproses..." : "Simpan Saldo Awal"}
+                <Save className="w-5 h-5" /> {status.loading ? "Memproses..." : "Simpan Transaksi"}
               </button>
-            </div>
-          </form>
-        </div>
-      )}
+            </form>
+          </Tile>
+        )}
 
-      {/* FORM: TRANSAKSI RUTIN (DOUBLE ENTRY) */}
-      {activeTab === "transaksi" && (
-        <div className="bg-white rounded-xl border border-gray-100 shadow-sm p-6 mb-8">
-          <form onSubmit={handleTransaksiSubmit} className="space-y-6">
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-              <div className="space-y-2">
-                <label className="text-sm font-semibold text-gray-700">
-                  Tanggal Transaksi
-                </label>
-                <input
-                  type="date"
-                  name="tanggal"
-                  required
-                  value={formData.tanggal}
-                  onChange={handleTransaksiChange}
-                  className="w-full border border-gray-300 rounded-lg px-4 py-2.5 focus:ring-2 focus:ring-papua-primary outline-none text-sm"
-                />
-              </div>
-              <div className="space-y-2">
-                <label className="text-sm font-semibold text-gray-700">
-                  Nominal (Rp)
-                </label>
-                <input
-                  type="number"
-                  name="nominal"
-                  min="1"
-                  required
-                  placeholder="Contoh: 150000"
-                  value={formData.nominal}
-                  onChange={handleTransaksiChange}
-                  className="w-full border border-gray-300 rounded-lg px-4 py-2.5 focus:ring-2 focus:ring-papua-primary outline-none text-sm"
-                />
-              </div>
-              <div className="md:col-span-2 space-y-2">
-                <label className="text-sm font-semibold text-gray-700">
-                  Keterangan / Uraian
-                </label>
-                <input
-                  type="text"
-                  name="keterangan"
-                  required
-                  placeholder="Contoh: Pembelian bahan baku Yaswar Cafe"
-                  value={formData.keterangan}
-                  onChange={handleTransaksiChange}
-                  className="w-full border border-gray-300 rounded-lg px-4 py-2.5 focus:ring-2 focus:ring-papua-primary outline-none text-sm"
-                />
-              </div>
-              <div className="space-y-2">
-                <label className="text-sm font-semibold text-gray-700">
-                  Akun (Debit)
-                </label>
-                <select
-                  name="akunDebit"
-                  required
-                  value={formData.akunDebit}
-                  onChange={handleTransaksiChange}
-                  className="w-full border border-gray-300 rounded-lg px-4 py-2.5 focus:ring-2 focus:ring-papua-primary outline-none text-sm bg-white"
+        {/* ===================== FORM SALDO AWAL ===================== */}
+        {activeTab === "saldo_awal" && (
+          <Tile size="lg" rows={3}>
+            <TileHeader icon={Wallet} title="Saldo Awal (Single-Entry)" subtitle="Nominal langsung masuk ke satu akun" />
+            <p className="text-sm text-papua-primary/70 mb-4">
+              Di Neraca Saldo dan Laporan Keuangan, selisihnya otomatis diseimbangkan oleh akun &quot;Ekuitas Saldo Awal&quot;.
+            </p>
+            <form onSubmit={handleSaldoAwalSubmit} className="space-y-4">
+              <div className="grid grid-cols-2 gap-3">
+                <Field label="Tanggal" className="col-span-2 sm:col-span-1">
+                  <input type="date" name="tanggal" required value={formSaldoAwal.tanggal} onChange={handleSaldoAwalChange} className={inputKelas} />
+                </Field>
+                <Field label="Akun" className="col-span-2 sm:col-span-1">
+                  <select name="akunId" required value={formSaldoAwal.akunId} onChange={handleSaldoAwalChange} className={inputKelas}>
+                    {opsiAkun}
+                  </select>
+                </Field>
+                <div className="col-span-2">
+                  <span className="text-xs font-bold uppercase tracking-wide text-papua-primary/70">Posisi Saldo</span>
+                  <div className="grid grid-cols-2 gap-2 mt-1.5">
+                    {["debit", "kredit"].map((j) => (
+                      <label
+                        key={j}
+                        className={`flex items-center justify-center py-3 rounded-2xl border cursor-pointer font-bold text-sm transition-colors ${formSaldoAwal.jenis === j ? "bg-papua-primary text-white border-papua-primary" : "bg-white border-papua-primary/15 text-papua-primary/70"}`}
+                      >
+                        <input type="radio" name="jenis" value={j} checked={formSaldoAwal.jenis === j} onChange={handleSaldoAwalChange} className="hidden" />
+                        {j.toUpperCase()}
+                      </label>
+                    ))}
+                  </div>
+                </div>
+                <Field
+                  label="Nominal (Rp)"
+                  className="col-span-2 sm:col-span-1"
+                  hint={Number(formSaldoAwal.nominal) > 0 ? formatRupiah(formSaldoAwal.nominal) : undefined}
                 >
-                  <option value="">-- Pilih Akun Debit --</option>
-                  {KATEGORI_AKUN.map((kategori, idx) => (
-                    <optgroup key={idx} label={kategori.tipe}>
-                      {kategori.akun.map((nama) => (
-                        <option key={nama} value={buatIdAkun(nama)}>
-                          {nama}
-                        </option>
-                      ))}
-                    </optgroup>
-                  ))}
-                </select>
+                  <input
+                    type="number"
+                    inputMode="numeric"
+                    name="nominal"
+                    min="1"
+                    required
+                    placeholder="5000000"
+                    value={formSaldoAwal.nominal}
+                    onChange={handleSaldoAwalChange}
+                    className={`${inputKelas} text-lg font-bold`}
+                  />
+                </Field>
+                <Field label="Keterangan" className="col-span-2 sm:col-span-1">
+                  <input type="text" name="keterangan" required value={formSaldoAwal.keterangan} onChange={handleSaldoAwalChange} className={inputKelas} />
+                </Field>
               </div>
-              <div className="space-y-2">
-                <label className="text-sm font-semibold text-gray-700">
-                  Akun (Kredit)
-                </label>
-                <select
-                  name="akunKredit"
-                  required
-                  value={formData.akunKredit}
-                  onChange={handleTransaksiChange}
-                  className="w-full border border-gray-300 rounded-lg px-4 py-2.5 focus:ring-2 focus:ring-papua-primary outline-none text-sm bg-white"
-                >
-                  <option value="">-- Pilih Akun Kredit --</option>
-                  {KATEGORI_AKUN.map((kategori, idx) => (
-                    <optgroup key={idx} label={kategori.tipe}>
-                      {kategori.akun.map((nama) => (
-                        <option key={nama} value={buatIdAkun(nama)}>
-                          {nama}
-                        </option>
-                      ))}
-                    </optgroup>
-                  ))}
-                </select>
-              </div>
-            </div>
-            <div className="pt-4 border-t border-gray-100 flex justify-end">
               <button
                 type="submit"
                 disabled={status.loading}
-                className="flex items-center gap-2 bg-gray-800 hover:bg-gray-900 text-white px-6 py-2.5 rounded-lg text-sm font-medium transition-colors shadow-sm disabled:opacity-50"
+                className="w-full flex items-center justify-center gap-2 rounded-2xl bg-papua-primary hover:bg-papua-primary-light text-white py-3.5 text-base font-bold shadow-sm disabled:opacity-50"
               >
-                <Save className="w-4 h-4" />{" "}
-                {status.loading ? "Memproses..." : "Simpan Transaksi Rutin"}
+                <Save className="w-5 h-5" /> {status.loading ? "Memproses..." : "Simpan Saldo Awal"}
               </button>
-            </div>
-          </form>
-        </div>
-      )}
+            </form>
+          </Tile>
+        )}
 
-      {/* TABEL RIWAYAT TERAKHIR */}
-      <div className="bg-white rounded-xl border border-gray-100 shadow-sm overflow-hidden">
-        <div className="p-6 border-b border-gray-100 flex justify-between items-center bg-gray-50/50">
-          <h2 className="text-lg font-bold text-papua-primary">
-            Riwayat Jurnal Terakhir
-          </h2>
-          <button
-            onClick={fetchRiwayat}
-            className="text-gray-500 hover:text-papua-primary transition-colors"
-          >
-            <RefreshCw
-              className={`w-5 h-5 ${loadingRiwayat ? "animate-spin" : ""}`}
-            />
-          </button>
-        </div>
-        <div className="overflow-x-auto">
-          <table className="w-full text-left text-sm">
-            <thead className="bg-white text-gray-600 font-medium border-b border-gray-100">
-              <tr>
-                <th className="px-4 py-3 sm:px-6 sm:py-4">Tanggal</th>
-                <th className="px-4 py-3 sm:px-6 sm:py-4">Keterangan</th>
-                <th className="px-4 py-3 sm:px-6 sm:py-4">Alokasi (D/K)</th>
-                <th className="px-4 py-3 sm:px-6 sm:py-4 text-right">Nominal</th>
-                <th className="px-4 py-3 sm:px-6 sm:py-4 text-center">Aksi</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-gray-100">
-              {riwayat.length > 0 ? (
-                riwayat.map((trx) => (
-                  <tr key={trx.id} className="hover:bg-gray-50">
-                    <td className="px-4 py-3 sm:px-6 sm:py-4 text-gray-500 whitespace-nowrap">
-                      {formatTanggal(trx.tanggal)}
-                    </td>
-                    <td className="px-4 py-3 sm:px-6 sm:py-4 font-medium text-papua-primary min-w-[200px]">
-                      {trx.keterangan}
+        {/* ===================== UBIN SAMPING ===================== */}
+        <StatTile
+          label="Transaksi Hari Ini"
+          value={`${transaksiHariIni.length} entri`}
+          hint={formatRupiah(transaksiHariIni.reduce((a, b) => a + (Number(b.nominal) || 0), 0))}
+          icon={BookOpen}
+          tone="primary"
+          size="xs"
+          loading={loadingRiwayat}
+          className="lg:col-span-2 2xl:col-span-1"
+        />
+        <StatTile
+          label="Riwayat Dimuat"
+          value={`${riwayat.length}`}
+          hint="15 transaksi terakhir"
+          icon={RefreshCw}
+          tone="accent"
+          size="xs"
+          loading={loadingRiwayat}
+          className="lg:col-span-2 2xl:col-span-1"
+        />
+        <Tile size="side" tone="soft">
+          <TileHeader icon={Scale} title="Panduan Debit / Kredit" />
+          <ul className="space-y-2 text-sm">
+            <li className="flex gap-2"><span className="font-bold text-papua-green shrink-0">Uang masuk</span><span className="text-papua-primary/70">Debit KAS, Kredit Pendapatan</span></li>
+            <li className="flex gap-2"><span className="font-bold text-papua-red shrink-0">Uang keluar</span><span className="text-papua-primary/70">Debit Biaya, Kredit KAS</span></li>
+            <li className="flex gap-2"><span className="font-bold shrink-0">Pinjaman</span><span className="text-papua-primary/70">Debit KAS, Kredit Hutang</span></li>
+            <li className="flex gap-2"><span className="font-bold shrink-0">Bayar hutang</span><span className="text-papua-primary/70">Debit Hutang, Kredit KAS</span></li>
+          </ul>
+        </Tile>
+
+        {/* ===================== RIWAYAT ===================== */}
+        <Tile size="full" padded={false}>
+          <div className="p-4 md:p-5 pb-2">
+            <TileHeader icon={RefreshCw} title="Riwayat Jurnal Terakhir" subtitle="Ketuk ikon tempat sampah untuk membatalkan" className="mb-0" />
+          </div>
+          {loadingRiwayat ? (
+            <div className="flex justify-center p-10">
+              <RefreshCw className="w-6 h-6 text-papua-accent animate-spin" />
+            </div>
+          ) : riwayat.length === 0 ? (
+            <EmptyState icon={BookOpen} title="Belum ada riwayat transaksi" />
+          ) : (
+            <ul className="divide-y divide-papua-primary/5">
+              {riwayat.map((trx) => (
+                <li key={trx.id} className="flex items-start gap-3 px-4 md:px-5 py-3.5">
+                  <div className="flex-1 min-w-0">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <p className="text-sm font-semibold">{trx.keterangan}</p>
                       {trx.isSingleEntry && (
-                        <span className="ml-2 inline-block px-2 py-0.5 bg-indigo-100 text-indigo-700 text-[10px] font-bold rounded">
-                          SINGLE-ENTRY
+                        <span className="px-2 py-0.5 bg-indigo-100 text-indigo-700 text-[10px] font-bold rounded-full">SALDO AWAL</span>
+                      )}
+                      {LABEL_SUMBER[trx.sumber] && (
+                        <span className={`px-2 py-0.5 text-[10px] font-bold rounded-full ${LABEL_SUMBER[trx.sumber].kelas}`}>
+                          {LABEL_SUMBER[trx.sumber].teks}
                         </span>
                       )}
-                    </td>
-                    <td className="px-4 py-3 sm:px-6 sm:py-4 space-y-1">
-                      {trx.akunDebit && (
-                        <div className="text-xs text-papua-primary font-medium truncate max-w-[150px] sm:max-w-[200px]">
-                          D: {trx.akunDebit.nama}
-                        </div>
-                      )}
-                      {trx.akunKredit && (
-                        <div className="text-xs text-gray-600 font-medium truncate max-w-[150px] sm:max-w-[200px]">
-                          K: {trx.akunKredit.nama}
-                        </div>
-                      )}
-                    </td>
-                    <td className="px-4 py-3 sm:px-6 sm:py-4 text-right font-bold text-papua-primary whitespace-nowrap">
-                      {formatRupiah(trx.nominal)}
-                    </td>
-                    <td className="px-4 py-3 sm:px-6 sm:py-4 text-center">
-                      <button
-                        onClick={() => handleDelete(trx.id, trx.keterangan)}
-                        disabled={status.loading}
-                        className="p-2 text-gray-400 hover:text-papua-red hover:bg-papua-red/10 rounded-lg transition-colors disabled:opacity-50"
-                      >
-                        <Trash2 className="w-5 h-5 mx-auto" />
-                      </button>
-                    </td>
-                  </tr>
-                ))
-              ) : (
-                <tr>
-                  <td
-                    colSpan="5"
-                    className="px-6 py-8 text-center text-gray-500"
-                  >
-                    Belum ada riwayat transaksi.
-                  </td>
-                </tr>
-              )}
-            </tbody>
-          </table>
-        </div>
-      </div>
+                    </div>
+                    <p className="text-xs text-papua-primary/55 mt-0.5">{formatTanggal(trx.tanggal)}</p>
+                    <div className="mt-1.5 flex flex-wrap gap-1.5 text-[11px] font-semibold">
+                      {trx.akunDebit && <span className="px-2 py-0.5 rounded-full bg-papua-green/10 text-papua-green-dark">D · {trx.akunDebit.nama}</span>}
+                      {trx.akunKredit && <span className="px-2 py-0.5 rounded-full bg-papua-red/10 text-papua-red-dark">K · {trx.akunKredit.nama}</span>}
+                    </div>
+                    {trx.dibuatOleh && (
+                      <p className="mt-1 flex items-center gap-1 text-[11px] text-papua-primary/40">
+                        <User className="w-3 h-3" /> {trx.dibuatOleh}
+                      </p>
+                    )}
+                  </div>
+                  <div className="flex flex-col items-end gap-2 shrink-0">
+                    <span className="text-sm font-bold whitespace-nowrap">{formatRupiah(trx.nominal)}</span>
+                    <button
+                      onClick={() => handleDelete(trx.id, trx.keterangan)}
+                      disabled={status.loading}
+                      className="grid place-items-center w-9 h-9 rounded-xl text-papua-primary/40 hover:text-papua-red hover:bg-papua-red/10 disabled:opacity-50"
+                      aria-label={`Batalkan transaksi ${trx.keterangan}`}
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          )}
+        </Tile>
+      </BentoGrid>
     </div>
   );
 }

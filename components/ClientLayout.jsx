@@ -1,18 +1,37 @@
 "use client";
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import Sidebar from "@/components/Sidebar";
+import BottomNav from "@/components/BottomNav";
 import { AuthProvider, useAuth } from "@/context/AuthContext";
 import { usePathname } from "next/navigation";
-import { Menu } from "lucide-react"; // Menambahkan icon Hamburger
-import { useEffect } from "react";
+import { Download } from "lucide-react";
+import { cariJudulHalaman } from "@/components/navigation";
+import InstallPrompt, { KUNCI_TAWARAN_PASANG, sudahTerpasang, deteksiPerangkat } from "@/components/InstallPrompt";
 
 function LayoutWrapper({ children }) {
   const pathname = usePathname();
   const { user, loading } = useAuth();
-  // State untuk mengontrol buka/tutup Sidebar di mode Mobile
-  const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
   const [deferredPrompt, setDeferredPrompt] = useState(null);
   const [showInstallSuccess, setShowInstallSuccess] = useState(false);
+  const [tampilPasang, setTampilPasang] = useState(false);
+  const [perangkat, setPerangkat] = useState({ hp: false, ios: false, terpasang: true });
+
+  useEffect(() => {
+    setPerangkat({ ...deteksiPerangkat(), terpasang: sudahTerpasang() });
+  }, []);
+
+  // Notifikasi pasang aplikasi: tampil sekali tepat setelah login berhasil (khusus HP, bila belum terpasang)
+  useEffect(() => {
+    if (!user || pathname === "/login") return;
+    let ditawarkan = false;
+    try {
+      ditawarkan = sessionStorage.getItem(KUNCI_TAWARAN_PASANG) === "1";
+      if (ditawarkan) sessionStorage.removeItem(KUNCI_TAWARAN_PASANG);
+    } catch {}
+    const { hp } = deteksiPerangkat();
+    // Langsung set state (tanpa timer) agar tidak batal oleh cleanup effect; jeda tampil diatur animasi CSS
+    if (ditawarkan && hp && !sudahTerpasang()) setTampilPasang(true);
+  }, [user, pathname]);
 
   useEffect(() => {
     if (typeof window === "undefined") return;
@@ -24,6 +43,8 @@ function LayoutWrapper({ children }) {
 
     const handleAppInstalled = () => {
       setDeferredPrompt(null);
+      setTampilPasang(false);
+      setPerangkat((p) => ({ ...p, terpasang: true }));
       setShowInstallSuccess(true);
       setTimeout(() => setShowInstallSuccess(false), 3000);
     };
@@ -32,10 +53,7 @@ function LayoutWrapper({ children }) {
     window.addEventListener("appinstalled", handleAppInstalled);
 
     return () => {
-      window.removeEventListener(
-        "beforeinstallprompt",
-        handleBeforeInstallPrompt,
-      );
+      window.removeEventListener("beforeinstallprompt", handleBeforeInstallPrompt);
       window.removeEventListener("appinstalled", handleAppInstalled);
     };
   }, []);
@@ -60,79 +78,68 @@ function LayoutWrapper({ children }) {
   // Jika belum login, jangan render antarmuka utama (akan di-redirect oleh AuthContext)
   if (!user) return null;
 
+  const installApp = async () => {
+    try {
+      deferredPrompt.prompt();
+      const choice = await deferredPrompt.userChoice;
+      if (choice && choice.outcome === "accepted") {
+        setTampilPasang(false);
+        setShowInstallSuccess(true);
+        setTimeout(() => setShowInstallSuccess(false), 3000);
+      }
+      setDeferredPrompt(null);
+    } catch (err) {
+      console.warn("PWA install prompt error:", err);
+    }
+  };
+
   return (
-    <div className="flex min-h-screen bg-papua-bg">
-      {/* Overlay Gelap: Muncul di HP saat menu samping terbuka, klik untuk menutup */}
-      {isMobileMenuOpen && (
-        <div
-          className="fixed inset-0 bg-papua-primary-dark/60 backdrop-blur-sm z-40 md:hidden transition-opacity"
-          onClick={() => setIsMobileMenuOpen(false)}
-        />
-      )}
+    <div className="min-h-screen bg-papua-bg">
+      <Sidebar />
 
-      {/* Sidebar Component: Kita kirim state melalui props */}
-      <Sidebar isOpen={isMobileMenuOpen} setIsOpen={setIsMobileMenuOpen} />
-
-      {/* Konten Utama: ml-0 di HP (full), ml-64 di desktop (menyisakan ruang sidebar) */}
-      <div className="flex-1 flex flex-col md:ml-64 min-h-screen w-full transition-all duration-300 ease-in-out relative">
-        {/* Decorative subtle top border/motif */}
-        <div className="absolute top-0 left-0 right-0 h-1 bg-papua-pattern opacity-30 pointer-events-none"></div>
-
-        {/* Header Khusus Mobile (Disembunyikan di Desktop) */}
-        <header className="bg-papua-bg border-b border-papua-primary/10 p-3 flex items-center justify-between md:hidden sticky top-0 z-30 shadow-sm relative">
-          <div className="absolute inset-0 bg-papua-pattern opacity-5 pointer-events-none mix-blend-overlay"></div>
-          <div className="flex items-center gap-3 relative z-10">
-            <img
-              src="/logo.jpg"
-              alt="REP Logo"
-              className="w-8 h-8 rounded-md object-cover border border-papua-primary/20"
-            />
-            <span className="font-serif font-bold text-papua-primary text-sm truncate max-w-[160px]">
-              Sistem Informasi Keuangan
-            </span>
-          </div>
-          <div className="flex items-center gap-2 relative z-10">
-            {deferredPrompt && (
+      <div className="flex flex-col md:ml-64 min-h-screen relative">
+        {/* Header ringkas khusus HP */}
+        <header className="md:hidden sticky top-0 z-30 bg-papua-bg/90 backdrop-blur-md border-b border-papua-primary/10 pt-[env(safe-area-inset-top)] print:hidden">
+          <div className="flex items-center justify-between gap-3 px-4 h-14">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <img src="/logo.jpg" alt="REP" className="w-8 h-8 rounded-xl object-contain bg-white border border-papua-primary/15" />
+              <div className="min-w-0 leading-tight">
+                <p className="text-[10px] font-bold uppercase tracking-wider text-papua-primary/50">SIK-REP</p>
+                <p className="font-serif font-bold text-papua-primary text-[15px] truncate">{cariJudulHalaman(pathname)}</p>
+              </div>
+            </div>
+            {(deferredPrompt || (perangkat.hp && !perangkat.terpasang)) && (
               <button
-                onClick={async () => {
-                  try {
-                    deferredPrompt.prompt();
-                    const choice = await deferredPrompt.userChoice;
-                    if (choice && choice.outcome === "accepted") {
-                      setShowInstallSuccess(true);
-                      setTimeout(() => setShowInstallSuccess(false), 3000);
-                    }
-                    setDeferredPrompt(null);
-                  } catch (err) {
-                    console.warn("PWA install prompt error:", err);
-                  }
-                }}
-                className="px-3 py-1.5 bg-papua-accent/20 text-papua-primary rounded-md text-sm font-medium hover:bg-papua-accent transition-colors"
+                onClick={() => setTampilPasang(true)}
+                className="flex items-center gap-1.5 px-3 py-1.5 bg-papua-accent text-papua-primary-dark rounded-full text-xs font-bold"
               >
-                Install
+                <Download className="w-3.5 h-3.5" /> Pasang
               </button>
             )}
-
-            <button
-              onClick={() => setIsMobileMenuOpen(true)}
-              className="p-2 bg-white rounded-lg text-papua-primary border border-papua-primary/10 hover:bg-papua-primary/5 transition-colors shadow-sm focus-ring"
-            >
-              <Menu className="w-6 h-6" />
-            </button>
           </div>
         </header>
 
         {showInstallSuccess && (
-          <div className="fixed right-4 top-16 z-50 bg-papua-green text-white px-4 py-2 rounded shadow-md border border-papua-green-light">
-            Aplikasi berhasil diinstal
+          <div className="fixed right-4 top-16 z-50 bg-papua-green text-white px-4 py-2 rounded-2xl shadow-md">
+            Aplikasi berhasil dipasang
           </div>
         )}
 
-        {/* Area Render Halaman: Padding responsif dan izinkan overflow-x untuk tabel lebar */}
-        <main className="flex-1 px-4 sm:px-6 md:px-8 py-4 md:py-6 w-full max-w-full overflow-x-hidden relative z-10">
+        {/* Area halaman: ruang bawah untuk bilah navigasi HP */}
+        <main className="flex-1 w-full max-w-full overflow-x-hidden px-4 sm:px-6 md:px-8 pt-4 md:pt-8 pb-[calc(env(safe-area-inset-bottom)+6rem)] md:pb-10 print:p-0">
           {children}
         </main>
       </div>
+
+      <BottomNav onPasang={!perangkat.terpasang ? () => setTampilPasang(true) : undefined} />
+
+      <InstallPrompt
+        open={tampilPasang}
+        onClose={() => setTampilPasang(false)}
+        deferredPrompt={deferredPrompt}
+        onInstall={installApp}
+        ios={perangkat.ios}
+      />
     </div>
   );
 }
@@ -147,12 +154,10 @@ export default function ClientLayout({ children }) {
       return;
 
     // Register service worker only in production environment.
-    const swUrl = "/sw.js";
     navigator.serviceWorker
-      .register(swUrl)
+      .register("/sw.js")
       .then((reg) => {
         reg.update();
-        console.log("Service worker registered & updated:", reg.scope);
       })
       .catch((err) => {
         console.warn("Service worker registration failed:", err);

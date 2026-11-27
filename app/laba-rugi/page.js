@@ -2,6 +2,8 @@
 import { useState, useEffect, useCallback } from "react";
 import { collection, getDocs, query, orderBy } from "firebase/firestore";
 import { db } from "@/lib/firebase";
+import { BentoGrid, Tile, TileHeader, StatTile, PageHeader, ActionChip, LoadingTile } from "@/components/ui/Bento";
+import FilterPeriode from "@/components/ui/FilterPeriode";
 import { exportToCSV } from "@/lib/export";
 import {
   Printer,
@@ -145,241 +147,110 @@ export default function LabaRugiPage() {
 
   const handlePrint = () => window.print();
 
+  const marginPersen = totalPendapatan > 0 ? Math.round((labaBersih / totalPendapatan) * 100) : 0;
+
+  const daftarAkun = ({ judul, data, total, warna, ikon: Ikon }) => {
+    const maks = Math.max(...data.map((a) => a.calculatedSaldo), 1);
+    return (
+      <Tile key={judul} size="md" padded={false} className="print:break-inside-avoid">
+        <div className="px-4 md:px-5 pt-4 pb-2">
+          <TileHeader icon={Ikon} title={judul} subtitle={`${data.length} akun`} className="mb-0" />
+        </div>
+        {data.length === 0 ? (
+          <p className="px-5 pb-5 text-sm italic text-papua-primary/50">Tidak ada aktivitas pada periode ini.</p>
+        ) : (
+          <ul className="px-4 md:px-5 pb-3 space-y-2.5">
+            {data.map((akun) => (
+              <li key={akun.id}>
+                <div className="flex justify-between gap-3 text-sm">
+                  <span className="text-papua-primary/80 truncate">{akun.nama}</span>
+                  <span className="font-semibold whitespace-nowrap">{formatRupiah(akun.calculatedSaldo)}</span>
+                </div>
+                <div className="mt-1 h-1.5 rounded-full bg-papua-primary/5 overflow-hidden print:hidden">
+                  <div className={`h-full rounded-full ${warna}`} style={{ width: `${Math.max(4, (akun.calculatedSaldo / maks) * 100)}%` }} />
+                </div>
+              </li>
+            ))}
+          </ul>
+        )}
+        <div className="flex justify-between px-4 md:px-5 py-3 bg-papua-primary/5 font-bold text-sm">
+          <span>Total {judul}</span>
+          <span className="whitespace-nowrap">{formatRupiah(total)}</span>
+        </div>
+      </Tile>
+    );
+  };
+
   return (
-    <div className="max-w-4xl mx-auto pb-12">
-      <div className="flex flex-col sm:flex-row justify-between items-start sm:items-end mb-6 gap-4 print:hidden">
-        <div>
-          <h1 className="text-2xl font-bold text-papua-primary">
-            Laporan Laba Rugi
-          </h1>
-          <p className="text-gray-500 mt-1">
-            Laporan kinerja finansial aktual dihitung dari riwayat Jurnal Utama.
-          </p>
-        </div>
-        <div className="flex items-center gap-3">
-          <button
-            onClick={handlePrint}
-            disabled={loading}
-            className="flex items-center gap-2 bg-gray-800 hover:bg-gray-900 text-white px-4 py-2 rounded-lg text-sm font-medium transition-colors shadow-sm disabled:opacity-50"
-          >
-            <Printer className="w-4 h-4" /> Cetak Laporan
-          </button>
-        </div>
+    <div className="max-w-7xl mx-auto">
+      <PageHeader
+        title="Laba Rugi"
+        subtitle={`Kinerja keuangan · ${periodeText}`}
+        icon={TrendingUp}
+        actions={
+          <>
+            <ActionChip icon={RefreshCw} onClick={fetchLabaRugiDinamis} disabled={loading}>
+              Muat Ulang
+            </ActionChip>
+            <ActionChip icon={Printer} variant="primary" onClick={handlePrint} disabled={loading}>
+              Cetak
+            </ActionChip>
+          </>
+        }
+      />
+
+      <div className="hidden print:block text-center mb-4 border-b-2 border-black pb-3">
+        <h1 className="text-xl font-bold uppercase">Yayasan Rumah Etnik Papua</h1>
+        <h2 className="text-lg font-bold uppercase">Laporan Laba Rugi</h2>
+        <p className="text-sm uppercase">Periode {periodeText}</p>
       </div>
 
-      {/* Kontrol Filter Periode */}
-      <div className="bg-white p-5 rounded-xl border border-gray-100 shadow-sm mb-6 print:hidden">
-        <div className="flex flex-col sm:flex-row items-center justify-between gap-4">
-          <div className="flex items-center gap-2 text-gray-700 font-medium">
-            <Filter className="w-5 h-5 text-papua-primary" />
-            <span className="text-sm">Periode Laporan:</span>
-          </div>
-
-          <div className="flex items-center gap-3">
-            <select
-              value={filterTipe}
-              onChange={(e) => setFilterTipe(e.target.value)}
-              className="border border-gray-300 rounded-lg px-3 py-2 text-sm bg-gray-50 outline-none focus:ring-2 focus:ring-papua-primary font-semibold text-papua-primary"
-            >
-              <option value="semua">Semua Waktu (Kumulatif)</option>
-              <option value="bulanan">Per Bulan Terpilih</option>
-              <option value="tahunan">Per Tahun Terpilih</option>
-            </select>
-            {filterTipe === "bulanan" && (
-              <select
-                value={bulan}
-                onChange={(e) => setBulan(Number(e.target.value))}
-                className="border border-gray-300 rounded-lg px-3 py-2 text-sm bg-gray-50 outline-none focus:ring-2 focus:ring-papua-primary"
-              >
-                {namaBulan.map((nama, idx) => (
-                  <option key={idx} value={idx + 1}>
-                    {nama}
-                  </option>
-                ))}
-              </select>
-            )}
-            {(filterTipe === "bulanan" || filterTipe === "tahunan") && (
-              <select
-                value={tahun}
-                onChange={(e) => setTahun(Number(e.target.value))}
-                className="border border-gray-300 rounded-lg px-3 py-2 text-sm bg-gray-50 outline-none focus:ring-2 focus:ring-papua-primary"
-              >
-                {[2024, 2025, 2026, 2027].map((thn) => (
-                  <option key={thn} value={thn}>
-                    {thn}
-                  </option>
-                ))}
-              </select>
-            )}
-          </div>
-        </div>
-
-        {filterTipe === "semua" && (
-          <div className="mt-4 pt-3 border-t border-gray-100 flex gap-2 text-xs text-papua-green bg-papua-green/10 p-3 rounded-lg">
-            <CheckCircle2 className="w-4 h-4 shrink-0" />
-            <p>
-              Sistem sedang menampilkan mode <b>Semua Waktu</b>. Angka
-              Pendapatan dan Biaya di bawah ini dijamin 100% selaras dengan
-              saldo akhir di halaman Buku Besar dan Neraca Saldo.
-            </p>
-          </div>
-        )}
-        {filterTipe === "bulanan" && (
-          <div className="mt-4 pt-3 border-t border-gray-100 flex gap-2 text-xs text-papua-primary bg-papua-accent/10 p-3 rounded-lg">
-            <Info className="w-4 h-4 shrink-0" />
-            <p>
-              Anda sedang melihat laporan khusus{" "}
-              <b>Bulan {namaBulan[bulan - 1]}</b>. Angka ini mungkin lebih kecil
-              dari Neraca Saldo karena tidak menyertakan bulan sebelumnya.
-            </p>
-          </div>
-        )}
-      </div>
-
-      {loading ? (
-        <div className="flex flex-col items-center justify-center h-64 bg-white rounded-xl border border-gray-100 shadow-sm print:hidden">
-          <RefreshCw className="w-8 h-8 text-papua-accent animate-spin mb-4" />
-          <p className="text-gray-500 font-medium">
-            Menyesuaikan kalkulasi Laba Rugi...
+      <BentoGrid>
+        <Tile size="full" tone="soft" className="print:hidden">
+          <FilterPeriode
+            filterTipe={filterTipe}
+            setFilterTipe={setFilterTipe}
+            bulan={bulan}
+            setBulan={setBulan}
+            tahun={tahun}
+            setTahun={setTahun}
+          />
+          <p className="text-xs text-papua-primary/60 mt-2 flex gap-1.5">
+            <Info className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+            {filterTipe === "semua"
+              ? "Mode Semua Waktu: angka selaras dengan saldo akhir di Buku Besar dan Neraca Saldo."
+              : "Hanya transaksi di dalam periode terpilih yang dihitung."}
           </p>
-        </div>
-      ) : (
-        /* KERTAS LAPORAN RESMI */
-        <div className="bg-white border border-gray-300 shadow-sm overflow-hidden print:shadow-none print:border-none print:m-0">
-          <div className="bg-gray-800 text-white text-center py-6 px-6 print:bg-white print:text-black print:border-b-2 print:border-black">
-            <h2 className="text-xl font-bold uppercase tracking-widest">
-              YAYASAN RUMAH ETNIK PAPUA
-            </h2>
-            <h3 className="text-lg font-semibold uppercase tracking-wider mt-1">
-              Laporan Laba Rugi
-            </h3>
-            <p className="text-sm font-medium mt-1">PERIODE {periodeText}</p>
-          </div>
+        </Tile>
 
-          <div className="p-8 print:p-0 print:pt-6">
-            {/* PENDAPATAN */}
-            <div className="mb-8">
-              <h4 className="text-base font-bold text-papua-primary border-b-2 border-gray-300 pb-2 mb-4">
-                PENDAPATAN OPERASIONAL
-              </h4>
-              <div className="space-y-3">
-                {dataPendapatan.length > 0 ? (
-                  dataPendapatan.map((akun) => (
-                    <div
-                      key={akun.id}
-                      className="flex justify-between items-center px-2"
-                    >
-                      <span className="text-gray-700 font-medium">
-                        {akun.nama}
-                      </span>
-                      <span className="font-semibold text-papua-primary">
-                        {formatRupiah(akun.calculatedSaldo)}
-                      </span>
-                    </div>
-                  ))
-                ) : (
-                  <p className="text-gray-500 italic px-2 text-sm">
-                    Tidak ada aktivitas pendapatan pada periode ini.
-                  </p>
-                )}
-              </div>
-              <div className="flex justify-between items-center px-2 mt-4 pt-3 border-t border-gray-200 bg-gray-50 p-2 rounded">
-                <span className="font-bold text-papua-primary">
-                  Total Pendapatan
-                </span>
-                <span className="font-bold text-papua-green text-base">
-                  {formatRupiah(totalPendapatan)}
-                </span>
-              </div>
-            </div>
-
-            {/* BIAYA */}
-            <div className="mb-8">
-              <h4 className="text-base font-bold text-papua-primary border-b-2 border-gray-300 pb-2 mb-4">
-                BIAYA OPERASIONAL
-              </h4>
-              <div className="space-y-3">
-                {dataBiaya.length > 0 ? (
-                  dataBiaya.map((akun) => (
-                    <div
-                      key={akun.id}
-                      className="flex justify-between items-center px-2"
-                    >
-                      <span className="text-gray-700 font-medium">
-                        {akun.nama}
-                      </span>
-                      <span className="font-semibold text-papua-primary">
-                        {formatRupiah(akun.calculatedSaldo)}
-                      </span>
-                    </div>
-                  ))
-                ) : (
-                  <p className="text-gray-500 italic px-2 text-sm">
-                    Tidak ada aktivitas biaya pada periode ini.
-                  </p>
-                )}
-              </div>
-              <div className="flex justify-between items-center px-2 mt-4 pt-3 border-t border-gray-200 bg-gray-50 p-2 rounded">
-                <span className="font-bold text-papua-primary">
-                  Total Biaya Operasional
-                </span>
-                <span className="font-bold text-papua-red text-base">
-                  {formatRupiah(totalBiaya)}
-                </span>
-              </div>
-            </div>
-
-            {/* LABA / RUGI */}
-            <div
-              className={`mt-10 p-5 rounded-xl border-2 flex items-center justify-between print:rounded-none print:border-black ${isLaba ? "bg-papua-green/10 border-papua-green/30" : "bg-papua-red/10 border-papua-red/30"}`}
-            >
-              <div className="flex items-center gap-3">
-                {isLaba ? (
-                  <TrendingUp className="w-8 h-8 text-papua-green print:hidden" />
-                ) : (
-                  <TrendingDown className="w-8 h-8 text-papua-red print:hidden" />
-                )}
+        {loading ? (
+          <LoadingTile text="Menghitung Laba Rugi..." />
+        ) : (
+          <>
+            <Tile size="md" rows={2} tone={isLaba ? "green" : "red"}>
+              <div className="flex h-full flex-col justify-between gap-6">
+                <div className="flex items-center justify-between">
+                  <span className="text-[11px] font-bold uppercase tracking-wider text-white/80">
+                    {isLaba ? "Laba Bersih" : "Rugi Bersih"}
+                  </span>
+                  {isLaba ? <TrendingUp className="w-6 h-6" /> : <TrendingDown className="w-6 h-6" />}
+                </div>
                 <div>
-                  <h3
-                    className={`text-sm font-bold uppercase tracking-widest ${isLaba ? "text-papua-green" : "text-papua-red"} print:text-black`}
-                  >
-                    {isLaba
-                      ? "LABA BERSIH (NET PROFIT)"
-                      : "RUGI BERSIH (NET LOSS)"}
-                  </h3>
-                  <p className="text-xs text-gray-600 mt-1 print:hidden">
-                    Hasil akhir akumulasi Pendapatan dikurangi Biaya.
-                  </p>
+                  <p className="text-3xl md:text-4xl font-extrabold tracking-tight break-words">{formatRupiah(labaBersih)}</p>
+                  <p className="text-sm text-white/80 mt-1">Pendapatan dikurangi biaya · {periodeText}</p>
                 </div>
               </div>
-              <div
-                className={`text-2xl font-black ${isLaba ? "text-papua-green" : "text-papua-red"} print:text-black`}
-              >
-                {formatRupiah(labaBersih)}
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
-      <style jsx global>{`
-        @media print {
-          body {
-            background-color: white !important;
-            color: black !important;
-          }
-          aside,
-          nav,
-          header {
-            display: none !important;
-          }
-          main {
-            margin: 0 !important;
-            padding: 0 !important;
-            width: 100% !important;
-            max-width: 100% !important;
-          }
-        }
-      `}</style>
+            </Tile>
+            <StatTile label="Pendapatan" value={formatRupiah(totalPendapatan)} tone="greenSoft" size="xs" icon={TrendingUp} />
+            <StatTile label="Biaya" value={formatRupiah(totalBiaya)} tone="redSoft" size="xs" icon={TrendingDown} />
+            <StatTile label="Margin Laba" value={`${marginPersen}%`} hint="dari total pendapatan" tone="accent" size="xs" />
+            <StatTile label="Akun Aktif" value={`${dataPendapatan.length + dataBiaya.length}`} hint="pendapatan & biaya" tone="soft" size="xs" icon={CheckCircle2} />
+
+            {daftarAkun({ judul: "Pendapatan", data: dataPendapatan, total: totalPendapatan, warna: "bg-papua-green", ikon: TrendingUp })}
+            {daftarAkun({ judul: "Biaya", data: dataBiaya, total: totalBiaya, warna: "bg-papua-red", ikon: TrendingDown })}
+          </>
+        )}
+      </BentoGrid>
     </div>
   );
 }

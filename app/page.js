@@ -11,7 +11,14 @@ import {
   ArrowRight,
   BarChart3,
   PieChart as PieIcon,
+  BookOpenCheck,
+  FileBarChart,
+  LayoutDashboard,
+  Scale,
+  FileText,
+  WalletCards,
 } from "lucide-react";
+import { BentoGrid, Tile, TileHeader, StatTile, PageHeader, ActionChip, EmptyState } from "@/components/ui/Bento";
 import Link from "next/link";
 import {
   BarChart,
@@ -20,7 +27,6 @@ import {
   YAxis,
   CartesianGrid,
   Tooltip as RechartsTooltip,
-  Legend,
   ResponsiveContainer,
   PieChart,
   Pie,
@@ -162,13 +168,12 @@ export default function Dashboard() {
         }
 
         // Metrik Bulan Berjalan
+        // (neto: koreksi di sisi berlawanan ikut mengurangi, sama seperti grafik & Laba Rugi)
         if (trxDate.getMonth() === currentMonth && trxYear === currentYear) {
-          if (kreditNama && mapAkun[kreditNama] === "Pendapatan") {
-            totalPendapatan += nominal;
-          }
-          if (debitNama && mapAkun[debitNama] === "Biaya") {
-            totalBiaya += nominal;
-          }
+          if (kreditNama && mapAkun[kreditNama] === "Pendapatan") totalPendapatan += nominal;
+          if (debitNama && mapAkun[debitNama] === "Pendapatan") totalPendapatan -= nominal;
+          if (debitNama && mapAkun[debitNama] === "Biaya") totalBiaya += nominal;
+          if (kreditNama && mapAkun[kreditNama] === "Biaya") totalBiaya -= nominal;
         }
 
         // Bar Chart
@@ -224,310 +229,214 @@ export default function Dashboard() {
     fetchDashboardData();
   }, [fetchDashboardData]);
 
+  const labaBulanIni = stats.pendapatanBulanIni - stats.biayaBulanIni;
+  const namaBulanIni = new Date().toLocaleDateString("id-ID", { month: "long", year: "numeric" });
+  const tanggalHariIni = new Date().toLocaleDateString("id-ID", { weekday: "long", day: "numeric", month: "long" });
+
   return (
-    <div className="max-w-6xl mx-auto pb-12">
-      <div className="flex flex-col sm:flex-row justify-between items-start sm:items-end mb-8 gap-4">
-        <div>
-          <h1 className="text-2xl font-bold text-papua-primary">Dashboard Utama</h1>
-          <p className="text-gray-500 mt-1">
-            Ringkasan performa keuangan Yayasan Rumah Etnik Papua.
-          </p>
-        </div>
-        <button
-          onClick={fetchDashboardData}
-          disabled={loading}
-          className="flex items-center gap-2 bg-white hover:bg-gray-50 text-gray-700 px-4 py-2 rounded-lg text-sm font-medium transition-colors border border-gray-200 shadow-sm disabled:opacity-50"
-        >
-          <RefreshCw className={`w-4 h-4 ${loading ? "animate-spin" : ""}`} />
-          Segarkan Data
-        </button>
-      </div>
+    <div className="max-w-7xl mx-auto">
+      <PageHeader
+        title="Beranda"
+        subtitle={`${tanggalHariIni} · Yayasan Rumah Etnik Papua`}
+        icon={LayoutDashboard}
+        actions={
+          <ActionChip icon={RefreshCw} onClick={fetchDashboardData} disabled={loading} className={loading ? "[&>svg]:animate-spin" : ""}>
+            Segarkan
+          </ActionChip>
+        }
+      />
 
-      {/* METRIK KEUANGAN */}
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-6 mb-8">
-        <div className="bg-white rounded-xl border border-gray-200 shadow-sm p-6 relative overflow-hidden">
-          <div className="absolute right-0 top-0 opacity-5">
-            <Wallet className="w-32 h-32 -mt-4 -mr-4" />
-          </div>
-          <div className="flex items-center gap-3 mb-4 relative z-10">
-            <div className="p-2 bg-papua-accent/10 text-papua-primary rounded-lg">
-              <Wallet className="w-5 h-5" />
+      <BentoGrid>
+        {/* KAS — ubin utama */}
+        <Tile size="md" rows={2} tone="primary" className="min-h-44 md:min-h-0">
+          <div className="flex h-full flex-col justify-between gap-6">
+            <div className="flex items-center justify-between">
+              <span className="text-[11px] font-bold uppercase tracking-wider text-papua-accent">Total Kas Aktif</span>
+              <span className="grid place-items-center w-10 h-10 rounded-2xl bg-white/10">
+                <Wallet className="w-5 h-5 text-papua-accent" />
+              </span>
             </div>
-            <h2 className="text-sm font-bold text-gray-500 uppercase tracking-wider">
-              Total Kas Aktif
-            </h2>
+            <div>
+              {loading ? (
+                <div className="h-10 w-2/3 rounded-xl bg-white/15 animate-pulse" />
+              ) : (
+                <p className="text-3xl md:text-4xl font-extrabold tracking-tight break-words">{formatRupiah(stats.totalKas)}</p>
+              )}
+              <p className="text-xs text-white/60 mt-2">Akumulasi seluruh mutasi akun KAS</p>
+            </div>
+            <Link
+              href="/jurnal"
+              className="inline-flex w-fit items-center gap-2 rounded-full bg-papua-accent px-4 py-2 text-sm font-bold text-papua-primary-dark active:scale-95 transition-transform"
+            >
+              <BookOpenCheck className="w-4 h-4" /> Catat Transaksi
+            </Link>
           </div>
-          {loading ? (
-            <div className="h-9 bg-gray-200 rounded animate-pulse w-3/4 mt-1 relative z-10"></div>
-          ) : (
-            <p className="text-3xl font-bold text-papua-primary relative z-10">
-              {formatRupiah(stats.totalKas)}
-            </p>
-          )}
-        </div>
+        </Tile>
 
-        <div className="bg-white rounded-xl border border-gray-200 shadow-sm p-6 relative overflow-hidden">
-          <div className="absolute right-0 top-0 opacity-5">
-            <TrendingUp className="w-32 h-32 -mt-4 -mr-4" />
-          </div>
-          <div className="flex items-center gap-3 mb-4 relative z-10">
-            <div className="p-2 bg-papua-green/10 text-papua-green rounded-lg">
-              <TrendingUp className="w-5 h-5" />
-            </div>
-            <h2 className="text-sm font-bold text-gray-500 uppercase tracking-wider">
-              Pendapatan Bulan Ini
-            </h2>
-          </div>
-          {loading ? (
-            <div className="h-9 bg-gray-200 rounded animate-pulse w-3/4 mt-1 relative z-10"></div>
-          ) : (
-            <p className="text-3xl font-bold text-papua-primary relative z-10">
-              {formatRupiah(stats.pendapatanBulanIni)}
-            </p>
-          )}
-        </div>
+        <StatTile
+          label="Pendapatan"
+          hint={namaBulanIni}
+          value={formatRupiah(stats.pendapatanBulanIni)}
+          icon={TrendingUp}
+          tone="greenSoft"
+          loading={loading}
+          size="xs"
+          href="/laba-rugi"
+        />
+        <StatTile
+          label="Pengeluaran"
+          hint={namaBulanIni}
+          value={formatRupiah(stats.biayaBulanIni)}
+          icon={TrendingDown}
+          tone="redSoft"
+          loading={loading}
+          size="xs"
+          href="/laba-rugi"
+        />
+        <StatTile
+          label={labaBulanIni >= 0 ? "Laba Bulan Ini" : "Rugi Bulan Ini"}
+          hint="Pendapatan − pengeluaran"
+          value={formatRupiah(labaBulanIni)}
+          icon={Activity}
+          tone={labaBulanIni >= 0 ? "accent" : "red"}
+          loading={loading}
+          size="md"
+          className="2xl:col-span-2"
+        />
 
-        <div className="bg-white rounded-xl border border-gray-200 shadow-sm p-6 relative overflow-hidden">
-          <div className="absolute right-0 top-0 opacity-5">
-            <TrendingDown className="w-32 h-32 -mt-4 -mr-4" />
-          </div>
-          <div className="flex items-center gap-3 mb-4 relative z-10">
-            <div className="p-2 bg-papua-red/10 text-papua-red rounded-lg">
-              <TrendingDown className="w-5 h-5" />
+        {/* AKSI CEPAT */}
+        {[
+          { href: "/laporan-keuangan", label: "Laporan Keuangan", icon: FileBarChart, tone: "soft" },
+          { href: "/neraca", label: "Neraca Saldo", icon: Scale, tone: "soft" },
+          { href: "/rekapan-gaji", label: "Slip Gaji", icon: FileText, tone: "soft" },
+          { href: "/panjar", label: "Catat Panjar", icon: WalletCards, tone: "soft" },
+        ].map((a) => (
+          <Tile key={a.href} size="xs" tone={a.tone} href={a.href} className="min-h-24">
+            <div className="flex h-full flex-col justify-between gap-3">
+              <a.icon className="w-6 h-6" />
+              <span className="text-sm font-bold leading-tight">{a.label}</span>
             </div>
-            <h2 className="text-sm font-bold text-gray-500 uppercase tracking-wider">
-              Pengeluaran Bulan Ini
-            </h2>
-          </div>
-          {loading ? (
-            <div className="h-9 bg-gray-200 rounded animate-pulse w-3/4 mt-1 relative z-10"></div>
-          ) : (
-            <p className="text-3xl font-bold text-papua-primary relative z-10">
-              {formatRupiah(stats.biayaBulanIni)}
-            </p>
-          )}
-        </div>
-      </div>
+          </Tile>
+        ))}
 
-      {/* GRAFIK ANALITIK */}
-      {!loading && (
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-8 mb-8">
-          {/* BAR CHART */}
-          <div className="bg-white p-6 rounded-xl border border-gray-100 shadow-sm flex flex-col">
-            <div className="flex items-center gap-3 mb-6">
-              <div className="p-2 bg-papua-accent/10 text-papua-primary rounded-lg">
-                <BarChart3 className="w-5 h-5" />
-              </div>
-              <div>
-                <h2 className="text-lg font-bold text-papua-primary">
-                  Arus Kas Bulanan ({new Date().getFullYear()})
-                </h2>
-                <p className="text-xs text-gray-500">
-                  Perbandingan Pendapatan dan Biaya Operasional
-                </p>
-              </div>
-            </div>
-            <div className="flex-1 w-full h-[350px]">
+        {/* GRAFIK ARUS KAS */}
+        <Tile size="lg">
+          <TileHeader icon={BarChart3} title={`Arus Kas ${new Date().getFullYear()}`} subtitle="Pendapatan vs biaya per bulan" />
+          <div className="h-56 md:h-72 -ml-2">
+            {loading ? (
+              <div className="h-full rounded-2xl bg-papua-primary/5 animate-pulse" />
+            ) : (
               <ResponsiveContainer width="100%" height="100%">
-                <BarChart
-                  data={dataBar}
-                  margin={{ top: 20, right: 10, left: 0, bottom: 5 }}
-                >
-                  <CartesianGrid
-                    strokeDasharray="3 3"
-                    vertical={false}
-                    stroke="#f3f4f6"
-                  />
-                  <XAxis
-                    dataKey="name"
-                    axisLine={false}
-                    tickLine={false}
-                    tick={{ fontSize: 10, fill: "#6b7280" }}
-                    minTickGap={10}
-                  />
+                <BarChart data={dataBar} margin={{ top: 10, right: 4, left: 0, bottom: 0 }} barGap={2}>
+                  <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#efe8df" />
+                  <XAxis dataKey="name" axisLine={false} tickLine={false} tick={{ fontSize: 10, fill: "#8d7b74" }} interval={0} />
                   <YAxis
                     axisLine={false}
                     tickLine={false}
-                    tick={{ fontSize: 12, fill: "#6b7280" }}
-                    tickFormatter={(value) => `Rp${value / 1000000}M`}
+                    width={44}
+                    tick={{ fontSize: 10, fill: "#8d7b74" }}
+                    tickFormatter={(value) => `${(value / 1000000).toLocaleString("id-ID")}jt`}
                   />
-                  <RechartsTooltip content={<CustomBarTooltip />} />
-                  <Legend wrapperStyle={{ paddingTop: "20px" }} />
-                  <Bar
-                    dataKey="Pendapatan"
-                    fill="#2563eb"
-                    radius={[4, 4, 0, 0]}
-                    barSize={30}
-                  />
-                  <Bar
-                    dataKey="Biaya"
-                    fill="#ef4444"
-                    radius={[4, 4, 0, 0]}
-                    barSize={30}
-                  />
+                  <RechartsTooltip content={<CustomBarTooltip />} cursor={{ fill: "rgba(78,52,46,0.05)" }} />
+                  <Bar dataKey="Pendapatan" fill="#2E7D32" radius={[6, 6, 0, 0]} maxBarSize={18} />
+                  <Bar dataKey="Biaya" fill="#C62828" radius={[6, 6, 0, 0]} maxBarSize={18} />
                 </BarChart>
               </ResponsiveContainer>
-            </div>
+            )}
           </div>
+          <div className="flex gap-4 text-xs font-semibold text-papua-primary/70 mt-2">
+            <span className="flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-full bg-papua-green" />Pendapatan</span>
+            <span className="flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-full bg-papua-red" />Biaya</span>
+          </div>
+        </Tile>
 
-          {/* PIE CHART */}
-          <div className="bg-white p-6 rounded-xl border border-gray-100 shadow-sm flex flex-col">
-            <div className="flex items-center gap-3 mb-6">
-              <div className="p-2 bg-papua-green/10 text-papua-green rounded-lg">
-                <PieIcon className="w-5 h-5" />
-              </div>
-              <div>
-                <h2 className="text-lg font-bold text-papua-primary">
-                  Kontribusi Unit Usaha
-                </h2>
-                <p className="text-xs text-gray-500">
-                  Distribusi sumber pendapatan terbesar Yayasan REP
-                </p>
-              </div>
-            </div>
-            {dataPie.length > 0 ? (
-              <div className="flex-1 w-full h-[350px] flex flex-col">
-                <ResponsiveContainer width="100%" height="80%">
+        {/* KONTRIBUSI UNIT */}
+        <Tile size="side">
+          <TileHeader icon={PieIcon} title="Kontribusi Unit" subtitle="Sumber pendapatan terbesar" />
+          {loading ? (
+            <div className="h-48 rounded-2xl bg-papua-primary/5 animate-pulse" />
+          ) : dataPie.length > 0 ? (
+            <div className="flex flex-row 2xl:flex-col items-center gap-4">
+              <div className="h-36 w-36 2xl:h-44 2xl:w-44 shrink-0">
+                <ResponsiveContainer width="100%" height="100%">
                   <PieChart>
-                    <Pie
-                      data={dataPie}
-                      cx="50%"
-                      cy="50%"
-                      innerRadius={80}
-                      outerRadius={120}
-                      paddingAngle={5}
-                      dataKey="value"
-                    >
+                    <Pie data={dataPie} cx="50%" cy="50%" innerRadius="58%" outerRadius="100%" paddingAngle={3} dataKey="value" stroke="none">
                       {dataPie.map((entry, index) => (
-                        <Cell
-                          key={`cell-${index}`}
-                          fill={COLORS[index % COLORS.length]}
-                          stroke="none"
-                        />
+                        <Cell key={`cell-${index}`} fill={COLORS[index % COLORS.length]} />
                       ))}
                     </Pie>
                     <RechartsTooltip content={<CustomPieTooltip />} />
                   </PieChart>
                 </ResponsiveContainer>
-                <div className="flex flex-wrap justify-center gap-4 mt-2">
-                  {dataPie.map((entry, index) => (
-                    <div key={index} className="flex items-center gap-2">
-                      <div
-                        className="w-3 h-3 rounded-full"
-                        style={{
-                          backgroundColor: COLORS[index % COLORS.length],
-                        }}
-                      ></div>
-                      <span className="text-xs font-medium text-gray-600">
-                        {entry.name}
-                      </span>
-                    </div>
-                  ))}
-                </div>
               </div>
-            ) : (
-              <div className="flex-1 flex items-center justify-center text-gray-500 text-sm">
-                Belum ada data pendapatan untuk ditampilkan.
-              </div>
-            )}
-          </div>
-        </div>
-      )}
-
-      {/* TABEL RIWAYAT TRANSAKSI TERBARU */}
-      <div className="bg-white rounded-xl border border-gray-100 shadow-sm overflow-hidden">
-        <div className="p-6 border-b border-gray-100 flex justify-between items-center bg-gray-50/50">
-          <div className="flex items-center gap-2">
-            <Activity className="w-5 h-5 text-gray-400" />
-            <h2 className="text-lg font-bold text-papua-primary">
-              Keseluruhan Riwayat Transaksi
-            </h2>
-          </div>
-          <Link
-            href="/jurnal"
-            className="text-sm font-medium text-papua-primary hover:text-papua-primary flex items-center gap-1 transition-colors"
-          >
-            Lihat Semua Jurnal <ArrowRight className="w-4 h-4" />
-          </Link>
-        </div>
-
-        <div className="overflow-x-auto">
-          {loading ? (
-            <div className="flex justify-center p-12">
-              <RefreshCw className="w-6 h-6 text-papua-accent animate-spin" />
+              <ul className="flex-1 w-full space-y-1.5">
+                {dataPie.map((entry, index) => {
+                  const total = dataPie.reduce((a, b) => a + b.value, 0) || 1;
+                  return (
+                    <li key={entry.name} className="flex items-center gap-2 text-xs">
+                      <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ backgroundColor: COLORS[index % COLORS.length] }} />
+                      <span className="flex-1 truncate font-medium text-papua-primary/80">{entry.name}</span>
+                      <span className="font-bold">{Math.round((entry.value / total) * 100)}%</span>
+                    </li>
+                  );
+                })}
+              </ul>
             </div>
           ) : (
-            <table className="w-full text-left text-sm">
-              <thead className="bg-white text-gray-600 font-medium border-b border-gray-100">
-                <tr>
-                  <th className="px-4 py-3 sm:px-6 sm:py-4">Tanggal</th>
-                  <th className="px-4 py-3 sm:px-6 sm:py-4">Keterangan</th>
-                  <th className="px-4 py-3 sm:px-6 sm:py-4">Debit</th>
-                  <th className="px-4 py-3 sm:px-6 sm:py-4">Kredit</th>
-                  <th className="px-4 py-3 sm:px-6 sm:py-4 text-right">Nominal (Rp)</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-gray-100">
-                {riwayat.length > 0 ? (
-                  riwayat.map((trx) => (
-                    <tr
-                      key={trx.id}
-                      className="hover:bg-gray-50 transition-colors"
-                    >
-                      <td className="px-4 py-3 sm:px-6 sm:py-4 text-gray-500 whitespace-nowrap">
-                        {formatTanggal(trx.tanggal)}
-                      </td>
-                      <td className="px-4 py-3 sm:px-6 sm:py-4 min-w-[150px]">
-                        <p className="font-medium text-papua-primary">
-                          {trx.keterangan}
-                        </p>
-                        {trx.isSingleEntry && (
-                          <span className="inline-block mt-1 px-2 py-0.5 bg-indigo-100 text-indigo-700 text-[10px] font-bold rounded">
-                            SINGLE-ENTRY
-                          </span>
-                        )}
-                      </td>
-
-                      <td className="px-4 py-3 sm:px-6 sm:py-4">
-                        {trx.akunDebit ? (
-                          <span className="bg-papua-accent/10 text-papua-primary px-2 py-1 rounded text-xs font-medium border border-blue-100 truncate max-w-[100px] sm:max-w-[150px] inline-block">
-                            {trx.akunDebit.nama}
-                          </span>
-                        ) : (
-                          <span className="text-gray-400 font-bold">-</span>
-                        )}
-                      </td>
-
-                      <td className="px-4 py-3 sm:px-6 sm:py-4">
-                        {trx.akunKredit ? (
-                          <span className="bg-gray-100 text-gray-700 px-2 py-1 rounded text-xs font-medium border border-gray-200 truncate max-w-[100px] sm:max-w-[150px] inline-block">
-                            {trx.akunKredit.nama}
-                          </span>
-                        ) : (
-                          <span className="text-gray-400 font-bold">-</span>
-                        )}
-                      </td>
-
-                      <td className="px-4 py-3 sm:px-6 sm:py-4 text-right font-bold text-papua-primary whitespace-nowrap">
-                        {formatRupiah(trx.nominal)}
-                      </td>
-                    </tr>
-                  ))
-                ) : (
-                  <tr>
-                    <td
-                      colSpan="5"
-                      className="px-6 py-12 text-center text-gray-500"
-                    >
-                      Belum ada aktivitas transaksi hari ini.
-                    </td>
-                  </tr>
-                )}
-              </tbody>
-            </table>
+            <EmptyState icon={PieIcon} title="Belum ada data pendapatan" />
           )}
-        </div>
-      </div>
+        </Tile>
+
+        {/* RIWAYAT TERBARU */}
+        <Tile size="full" padded={false}>
+          <div className="p-4 md:p-5 pb-2 md:pb-3">
+            <TileHeader
+              icon={Activity}
+              title="Transaksi Terbaru"
+              subtitle={`${riwayat.length} transaksi tercatat`}
+              className="mb-0"
+              action={
+                <Link href="/jurnal" className="flex items-center gap-1 text-xs font-bold text-papua-primary/70 hover:text-papua-primary">
+                  Semua <ArrowRight className="w-3.5 h-3.5" />
+                </Link>
+              }
+            />
+          </div>
+          {loading ? (
+            <div className="flex justify-center p-10">
+              <RefreshCw className="w-6 h-6 text-papua-accent animate-spin" />
+            </div>
+          ) : riwayat.length === 0 ? (
+            <EmptyState icon={Activity} title="Belum ada transaksi" />
+          ) : (
+            <ul className="divide-y divide-papua-primary/5">
+              {riwayat.slice(0, 8).map((trx) => {
+                const masuk = trx.akunDebit?.nama?.toUpperCase().includes("KAS");
+                const keluar = trx.akunKredit?.nama?.toUpperCase().includes("KAS");
+                return (
+                  <li key={trx.id} className="flex items-center gap-3 px-4 md:px-5 py-3">
+                    <span
+                      className={`grid place-items-center w-10 h-10 rounded-2xl shrink-0 ${masuk ? "bg-papua-green/10 text-papua-green" : keluar ? "bg-papua-red/10 text-papua-red" : "bg-papua-primary/5 text-papua-primary/60"}`}
+                    >
+                      {masuk ? <TrendingUp className="w-4 h-4" /> : keluar ? <TrendingDown className="w-4 h-4" /> : <Activity className="w-4 h-4" />}
+                    </span>
+                    <div className="flex-1 min-w-0">
+                      <p className="text-sm font-semibold truncate">{trx.keterangan}</p>
+                      <p className="text-xs text-papua-primary/55 truncate">
+                        {formatTanggal(trx.tanggal)} · {trx.akunDebit?.nama || "—"} / {trx.akunKredit?.nama || "—"}
+                      </p>
+                    </div>
+                    <span className={`text-sm font-bold whitespace-nowrap ${masuk ? "text-papua-green" : keluar ? "text-papua-red" : ""}`}>
+                      {masuk ? "+" : keluar ? "−" : ""}
+                      {formatRupiah(trx.nominal)}
+                    </span>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </Tile>
+      </BentoGrid>
     </div>
   );
 }

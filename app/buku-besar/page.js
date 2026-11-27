@@ -1,6 +1,8 @@
 "use client";
 import { useState, useEffect, useCallback } from "react";
-import { collection, getDocs, query, orderBy } from "firebase/firestore";
+import { collection, getDocs } from "firebase/firestore";
+import { hitungSaldoPeriode, tanggalHariIni } from "@/lib/akuntansi";
+import { BentoGrid, Tile, StatTile, PageHeader, ActionChip, LoadingTile, selectKelas } from "@/components/ui/Bento";
 import { db } from "@/lib/firebase";
 import { exportToCSV } from "@/lib/export";
 import Link from "next/link";
@@ -37,44 +39,21 @@ export default function BukuBesarPage() {
       });
 
       // 2. Ambil Seluruh Riwayat Transaksi (dari koleksi 'jurnal')
-      const qJurnal = query(
-        collection(db, "jurnal"),
-        orderBy("timestamp", "asc"),
-      );
-      const jurnalSnap = await getDocs(qJurnal);
+      const jurnalSnap = await getDocs(collection(db, "jurnal"));
+      const jurnalList = jurnalSnap.docs.map((d) => d.data());
 
-      // 3. Kalkulasi Real-Time (Agregasi)
-      // Sistem akan membaca setiap baris jurnal dan menambahkan/mengurangkan saldo
-      jurnalSnap.forEach((doc) => {
-        const trx = doc.data();
-        
-        if (filterBulan && (!trx.tanggal || !trx.tanggal.startsWith(filterBulan))) {
-          return; // skip if doesn't match selected month
-        }
-
-        const nominal = Number(trx.nominal) || 0;
-
-        // Proses Sisi Debit (Kas Bertambah, Biaya Bertambah)
-        if (trx.akunDebit && mapAkun[trx.akunDebit.nama]) {
-          const namaAkun = trx.akunDebit.nama;
-          const tipe = mapAkun[namaAkun].tipe;
-          if (["Aset", "Piutang", "Biaya"].includes(tipe) || namaAkun.toUpperCase().includes("KAS")) {
-            mapAkun[namaAkun].calculatedSaldo += nominal; // Normal Balance Debit
-          } else {
-            mapAkun[namaAkun].calculatedSaldo -= nominal; // Mengurangi Kredit
-          }
-        }
-
-        // Proses Sisi Kredit (Pendapatan Bertambah, Hutang Bertambah)
-        if (trx.akunKredit && mapAkun[trx.akunKredit.nama]) {
-          const namaAkun = trx.akunKredit.nama;
-          const tipe = mapAkun[namaAkun].tipe;
-          if (["Aset", "Piutang", "Biaya"].includes(tipe) || namaAkun.toUpperCase().includes("KAS")) {
-            mapAkun[namaAkun].calculatedSaldo -= nominal; // Mengurangi Debit
-          } else {
-            mapAkun[namaAkun].calculatedSaldo += nominal; // Normal Balance Kredit
-          }
-        }
+      // 3. Kalkulasi saldo memakai pustaka akuntansi bersama:
+      //    akun riil kumulatif s.d. akhir bulan, akun nominal hanya bulan terpilih
+      const [thn, bln] = (filterBulan || "").split("-").map(Number);
+      const saldoAkun = hitungSaldoPeriode(
+        Object.values(mapAkun),
+        jurnalList,
+        filterBulan
+          ? { filterTipe: "bulanan", bulan: bln, tahun: thn, mode: "posisi" }
+          : { filterTipe: "semua" },
+      ).filter((a) => !a.isVirtual);
+      saldoAkun.forEach((a) => {
+        mapAkun[a.nama].calculatedSaldo = a.saldo;
       });
 
       // 4. Ubah format dari Object (Map) kembali menjadi Array untuk dirender ke tabel
@@ -136,176 +115,131 @@ export default function BukuBesarPage() {
       }
     });
 
-    const tanggalHariIni = new Date().toISOString().split("T")[0];
-    exportToCSV(dataEkspor, `Buku_Besar_REP_${tanggalHariIni}`);
+    exportToCSV(dataEkspor, `Buku_Besar_REP_${filterBulan || "Semua"}_${tanggalHariIni()}`);
   };
 
   const handlePrint = () => {
     window.print();
   };
 
+  const NADA_TIPE = {
+    Aset: "primary",
+    Piutang: "soft",
+    Hutang: "redSoft",
+    Modal: "accentSoft",
+    Pendapatan: "greenSoft",
+    Biaya: "soft",
+  };
+  const labelBulan = filterBulan
+    ? new Date(`${filterBulan}-01T00:00:00`).toLocaleDateString("id-ID", { month: "long", year: "numeric" })
+    : "Seluruh Waktu";
+
   return (
-    <div className="max-w-6xl mx-auto pb-12">
-      <div className="flex flex-col md:flex-row justify-between items-start md:items-end mb-8 gap-4 print:hidden">
-        <div>
-          <h1 className="text-2xl font-bold text-papua-primary">Buku Besar</h1>
-          <p className="text-gray-500 mt-1">
-            Laporan keselarasan saldo dihitung langsung dari riwayat Jurnal
-            Utama.
-          </p>
-        </div>
+    <div className="max-w-7xl mx-auto">
+      <PageHeader
+        title="Buku Besar"
+        subtitle={`Saldo per akun · ${labelBulan}`}
+        icon={Layers}
+        actions={
+          <>
+            <input
+              type="month"
+              value={filterBulan}
+              onChange={(e) => setFilterBulan(e.target.value)}
+              className={`${selectKelas} shrink-0`}
+              aria-label="Pilih bulan"
+            />
+            <ActionChip icon={RefreshCw} onClick={fetchBukuBesarDinamis} disabled={loading}>
+              Sinkronkan
+            </ActionChip>
+            <ActionChip icon={Download} variant="green" onClick={handleExportCSV} disabled={loading || akunData.length === 0}>
+              CSV
+            </ActionChip>
+            <ActionChip icon={Printer} variant="primary" onClick={handlePrint} disabled={loading || akunData.length === 0}>
+              Cetak
+            </ActionChip>
+          </>
+        }
+      />
 
-        <div className="flex flex-wrap items-center gap-3 w-full md:w-auto">
-          <input
-            type="month"
-            value={filterBulan}
-            onChange={(e) => setFilterBulan(e.target.value)}
-            className="flex-1 sm:flex-none border border-gray-300 rounded-lg px-4 py-2 text-sm focus:ring-2 focus:ring-papua-primary focus:border-papua-primary outline-none"
-          />
-
-          <button
-            onClick={fetchBukuBesarDinamis}
-            disabled={loading}
-            className="flex-1 sm:flex-none flex items-center justify-center gap-2 bg-white hover:bg-gray-50 text-gray-700 px-4 py-2 rounded-lg text-sm font-medium transition-colors border border-gray-200 shadow-sm disabled:opacity-50"
-          >
-            <RefreshCw className={`w-4 h-4 ${loading ? "animate-spin" : ""}`} />
-            Sinkronisasi Ulang
-          </button>
-
-          <button
-            onClick={handleExportCSV}
-            disabled={loading || akunData.length === 0}
-            className="flex-1 sm:flex-none flex items-center justify-center gap-2 bg-papua-green hover:bg-papua-green text-white px-4 py-2 rounded-lg text-sm font-medium transition-colors shadow-sm disabled:opacity-50"
-          >
-            <Download className="w-4 h-4" />
-            Ekspor CSV
-          </button>
-
-          <button
-            onClick={handlePrint}
-            disabled={loading || akunData.length === 0}
-            className="flex-1 sm:flex-none flex items-center justify-center gap-2 bg-gray-800 hover:bg-gray-900 text-white px-4 py-2 rounded-lg text-sm font-medium transition-colors shadow-sm disabled:opacity-50"
-          >
-            <Printer className="w-4 h-4" />
-            Cetak Laporan
-          </button>
-        </div>
-      </div>
-
-      {/* Header Print-Only */}
-      <div className="hidden print:block mb-8 text-center border-b pb-4">
-        <h1 className="text-2xl font-bold text-papua-primary uppercase">Laporan Buku Besar</h1>
-        <p className="text-gray-600">Yayasan Rumah Etnik Papua (REP)</p>
-        <p className="text-gray-500 text-sm mt-1">
-          Periode: {filterBulan ? filterBulan : "Seluruh Waktu"}
-        </p>
+      {/* Kop khusus cetak */}
+      <div className="hidden print:block text-center mb-6 border-b-2 border-black pb-3">
+        <h1 className="text-xl font-bold uppercase">Yayasan Rumah Etnik Papua</h1>
+        <h2 className="text-lg font-bold uppercase">Laporan Buku Besar</h2>
+        <p className="text-sm">Periode: {labelBulan}</p>
       </div>
 
       {loading && akunData.length === 0 ? (
-        <div className="flex flex-col items-center justify-center h-64 bg-white rounded-xl border border-gray-100 shadow-sm">
-          <RefreshCw className="w-8 h-8 text-papua-accent animate-spin mb-4" />
-          <p className="text-gray-500 font-medium">
-            Melakukan kalkulasi Buku Besar...
-          </p>
-        </div>
+        <BentoGrid>
+          <LoadingTile text="Menghitung Buku Besar..." />
+        </BentoGrid>
       ) : (
-        <div className="space-y-8">
+        <BentoGrid>
+          {/* Ringkasan total per kelompok */}
+          {orderTipe.map((tipe) => {
+            const daftar = groupedAkun[tipe] || [];
+            const total = daftar.reduce((sum, a) => sum + (a.calculatedSaldo || 0), 0);
+            return (
+              <StatTile
+                key={`ring-${tipe}`}
+                label={tipe}
+                value={formatRupiah(total)}
+                hint={`${daftar.filter((a) => a.calculatedSaldo).length} akun aktif`}
+                tone={NADA_TIPE[tipe]}
+                size="xs"
+                className="print:hidden"
+              />
+            );
+          })}
+
+          <Tile size="full" tone="soft" className="print:hidden">
+            <p className="text-xs text-papua-primary/70 leading-relaxed">
+              Akun Aset, Piutang, Hutang, dan Modal ditampilkan kumulatif sampai akhir bulan terpilih; Pendapatan dan Biaya hanya
+              bulan terpilih. Ketuk nama akun untuk melihat e-Statement (mutasi lengkap).
+            </p>
+          </Tile>
+
+          {/* Daftar akun per kelompok */}
           {orderTipe.map((tipe) => {
             const daftarAkun = groupedAkun[tipe];
             if (!daftarAkun || daftarAkun.length === 0) return null;
-
-            // Pastikan kita menjumlahkan atribut baru 'calculatedSaldo'
-            const totalKategori = daftarAkun.reduce(
-              (sum, akun) => sum + (akun.calculatedSaldo || 0),
-              0,
-            );
-
+            const totalKategori = daftarAkun.reduce((sum, akun) => sum + (akun.calculatedSaldo || 0), 0);
+            const panjang = daftarAkun.length > 6;
             return (
-              <div
-                key={tipe}
-                className="bg-white rounded-xl border border-gray-100 shadow-sm overflow-hidden"
-              >
-                <div className="bg-gray-50 px-6 py-4 border-b border-gray-100 flex justify-between items-center">
-                  <div className="flex items-center gap-2">
-                    <Layers className="w-5 h-5 text-papua-primary" />
-                    <h2 className="text-lg font-bold text-gray-800 uppercase tracking-wide">
-                      {tipe}
-                    </h2>
-                  </div>
+              <Tile key={tipe} size={panjang ? "md" : "md"} padded={false} className={`print:break-inside-avoid ${panjang ? "lg:row-span-2" : ""}`}>
+                <div className="flex items-center justify-between px-4 md:px-5 pt-4 pb-2">
+                  <h2 className="font-sans font-bold text-[15px]">{tipe}</h2>
+                  <span className="text-[11px] font-bold text-papua-primary/50">{daftarAkun.length} akun</span>
                 </div>
-
-                <div className="overflow-x-auto">
-                  <table className="w-full text-left text-sm">
-                    <thead className="bg-white text-gray-500 font-medium border-b border-gray-100">
-                      <tr>
-                        <th className="px-4 py-3 sm:px-6 sm:py-3 w-16 text-center">No</th>
-                        <th className="px-4 py-3 sm:px-6 sm:py-3">Nama Akun (Klik rincian)</th>
-                        <th className="px-4 py-3 sm:px-6 sm:py-3 text-right">
-                          Saldo Aktual (Rp)
-                        </th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-gray-50">
-                      {daftarAkun.map((akun, index) => (
-                        <tr
-                          key={akun.id}
-                          className="hover:bg-papua-accent/10/50 transition-colors group"
-                        >
-                          <td className="px-4 py-3 sm:px-6 sm:py-4 text-center text-gray-400">
-                            {index + 1}
-                          </td>
-                          <td className="px-4 py-3 sm:px-6 sm:py-4 font-medium">
-                            <Link
-                              href={`/buku-besar/${akun.id}`}
-                              className="flex items-center gap-2 text-gray-700 group-hover:text-papua-primary transition-colors"
-                            >
-                              <Wallet className="w-4 h-4 text-gray-300 group-hover:text-blue-400" />
-                              <span className="group-hover:underline">
-                                {akun.nama}
-                              </span>
-                              <ExternalLink className="w-3 h-3 opacity-0 group-hover:opacity-100 transition-opacity" />
-                            </Link>
-                          </td>
-                          {/* Render nilai kalkulasi terbaru */}
-                          <td
-                            className={`px-4 py-3 sm:px-6 sm:py-4 text-right font-semibold whitespace-nowrap ${akun.calculatedSaldo < 0 ? "text-papua-red" : "text-papua-primary"}`}
+                <ul className="divide-y divide-papua-primary/5">
+                  {daftarAkun.map((akun) => (
+                    <li key={akun.id}>
+                      <Link
+                        href={`/buku-besar/${akun.id}`}
+                        className="flex items-center justify-between gap-3 px-4 md:px-5 py-2.5 hover:bg-papua-primary/5 active:bg-papua-primary/10"
+                      >
+                        <span className="text-sm text-papua-primary/85 min-w-0 truncate">{akun.nama}</span>
+                        <span className="flex items-center gap-1.5 shrink-0">
+                          <span
+                            className={`text-sm font-semibold whitespace-nowrap ${akun.calculatedSaldo < 0 ? "text-papua-red" : akun.calculatedSaldo === 0 ? "text-papua-primary/35" : ""}`}
                           >
                             {formatRupiah(akun.calculatedSaldo)}
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                    <tfoot className="bg-gray-50/80 border-t border-gray-100">
-                      <tr>
-                        <td
-                          colSpan="2"
-                          className="px-4 py-3 sm:px-6 sm:py-4 text-right font-bold text-gray-700"
-                        >
-                          Total {tipe}
-                        </td>
-                        <td className="px-4 py-3 sm:px-6 sm:py-4 text-right font-bold text-papua-primary text-base whitespace-nowrap">
-                          {formatRupiah(totalKategori)}
-                        </td>
-                      </tr>
-                    </tfoot>
-                  </table>
+                          </span>
+                          <ExternalLink className="w-3.5 h-3.5 text-papua-primary/30 print:hidden" />
+                        </span>
+                      </Link>
+                    </li>
+                  ))}
+                </ul>
+                <div className="flex items-center justify-between px-4 md:px-5 py-3 bg-papua-primary/5 font-bold text-sm">
+                  <span>Total {tipe}</span>
+                  <span className="whitespace-nowrap">{formatRupiah(totalKategori)}</span>
                 </div>
-              </div>
+              </Tile>
             );
           })}
-        </div>
+        </BentoGrid>
       )}
-
-      {/* Tambahan CSS khusus untuk Print */}
-      <style jsx global>{`
-        @media print {
-          body { background-color: white; }
-          aside, nav { display: none !important; }
-          main { margin: 0 !important; padding: 0 !important; width: 100% !important; }
-          .print\\:hidden { display: none !important; }
-          .print\\:block { display: block !important; }
-        }
-      `}</style>
     </div>
   );
 }
