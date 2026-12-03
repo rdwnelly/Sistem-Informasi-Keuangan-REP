@@ -1,0 +1,41 @@
+rules_version = '2';
+
+// ============================================================================
+// Aturan keamanan Firestore SIK-REP (proyek Firebase: sik-rep)
+// ============================================================================
+// Data keuangan & gaji yayasan hanya boleh diakses pengguna yang LOGIN.
+// Akun dibuat admin lewat Firebase Console (pendaftaran mandiri dimatikan di
+// Authentication > Settings > User actions), jadi "sudah login" = staf yayasan.
+//
+// Hanya koleksi yang dipakai aplikasi yang diizinkan; koleksi lain ditolak.
+// Ubah file ini lalu deploy: firebase deploy --only firestore:rules
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function sudahLogin() {
+      return request.auth != null;
+    }
+
+    // Koleksi yang dipakai aplikasi SIK-REP
+    function koleksiAplikasi(nama) {
+      return nama in [
+        'akun',                 // bagan akun & saldo
+        'jurnal',               // jurnal umum (sumber semua laporan)
+        'karyawan',             // buku induk karyawan
+        'panjar',               // catatan panjar / kasbon
+        'gaji_bulanan',         // rekapan gaji per periode
+        'komponen_gaji_custom', // komponen gaji tambahan
+        'pengaturan_gaji',      // label komponen gaji
+        'pengaturan',           // pengaturan aplikasi (mis. pemetaan integrasi kasir)
+        'impor_pos',            // catatan impor dari aplikasi kasir
+        'saldo_awal'            // koleksi lama, dibersihkan oleh Hard Reset
+      ];
+    }
+
+    match /{koleksi}/{dokumen} {
+      allow read, write: if sudahLogin() && koleksiAplikasi(koleksi);
+    }
+
+    // Selain yang di atas (termasuk sub-koleksi) otomatis DITOLAK.
+  }
+}
